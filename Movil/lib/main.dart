@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/pip_service.dart';
+import 'core/config/player_config.dart';
 import 'features/sports/sports_channel_launcher.dart';
 import 'features/player/presentation/mobile_video_surface.dart';
 import 'shared/widgets/min_width_wrapper.dart';
@@ -31,10 +32,9 @@ Future<void> main() async {
       const bool.fromEnvironment('NATIVE_VIDEO_SURFACE', defaultValue: false);
   debugPrint(
       '[VideoSurface] native=${VideoSurfaceConfig.nativeAndroidSurface}');
-  // Flag para elegir motor de reproducción Android:
-  // --dart-define=PLAYER_ENGINE=exo usa Media3/ExoPlayer;
-  // otro valor (o no definido) usa media_kit existente.
-  final playerEngine = String.fromEnvironment('PLAYER_ENGINE', defaultValue: 'media_kit');
+  // Configuración del motor de reproducción Android:
+  // 'exo' usa Media3/ExoPlayer; 'media_kit' usa MPV.
+  final playerEngine = kSelectedPlayerEngine;
   debugPrint('[PlayerEngine] using=$playerEngine');
 
   // HCPP (Flutter 3.44+, Android 14+ / Vulkan) compone la PlatformView a nivel

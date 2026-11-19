@@ -714,10 +714,7 @@ class _ThemeCardState extends State<_ThemeCard> {
           duration: const Duration(milliseconds: 300),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? Colors.white : Colors.white12, 
-              width: isSelected ? 2.5 : 1
-            ),
+            border: isSelected ? Border.all(color: Colors.white, width: 2.5) : null,
             boxShadow: isSelected 
               ? [BoxShadow(color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(0.2), blurRadius: 15, spreadRadius: 1)] 
               : [],

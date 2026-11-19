@@ -28,6 +28,7 @@ dependencies:
   # Networking y Cache
   dio: ^5.5.0
   cached_network_image: ^3.4.0
+  flutter_cache_manager: ^3.4.1
   palette_generator: ^0.3.3+4
 
   # Persistencia Local

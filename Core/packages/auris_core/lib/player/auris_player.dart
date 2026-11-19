@@ -2,7 +2,7 @@ library auris_player;
 
 import 'dart:async';
 
-import 'package:auris_core/lib/data/models/server/extract_result.dart';
+import 'package:auris_core/data/models/server/extract_result.dart';
 
 
 import 'package:media_kit/media_kit.dart';
@@ -169,33 +169,34 @@ class AurisPlayerTrack {
     required this.height,
   });
 
-  /// Convierte un [VideoTrackOption] de la API server a [AurisPlayerTrack].
-  factory AurisPlayerTrack.fromVideoTrackOption(VideoTrackOption option) {
-    // Determinar tipo por la label o por defecto a 'audio'
-    final type = option.label.isNotEmpty ? 'audio' : 'subtitle';
+  /// Convierte un [VideoTrack] de la API server a [AurisPlayerTrack].
+  factory AurisPlayerTrack.fromVideoTrack(VideoTrack option) {
+    // Determinar tipo por el título o por defecto a 'audio'
+    final type = option.title?.isNotEmpty == true ? 'audio' : 'subtitle';
     // Grupo por defecto: -1 si no se puede determinar
-    final groupId = option.label.isNotEmpty ? 0 : -1;
+    final groupId = option.title?.isNotEmpty == true ? 0 : -1;
     // Índice por defecto: 0
     final index = 0;
     // Selected por defecto: false
     final selected = false;
-    // Language de la label o vacía
-    final language = option.label;
-    // Codec vacío por defecto
-    final codec = '';
-    // Channels y bitrate por defecto
-    final channels = option.color != null ? 2 : 0;
-    final bitrate = option.color != null ? 128 : 0;
-    // Width y height por defecto
-    final width = option.color != null ? option.color!.toInt() : 0;
-    final height = option.color != null ? option.color!.toInt() : 0;
+    // Language del track (vacío si es null)
+    final language = option.language ?? '';
+    // Codec del track (vacío si es null)
+    final codec = option.codec ?? '';
+    // Bitrate del track (0 si es null)
+    final bitrate = option.bitrate ?? 0;
+    // Channels: usar channelscount si está disponible, sino 2 por defecto
+    final channels = option.channelscount ?? (option.channels?.length ?? 2);
+    // Width y height del track (0 si es null)
+    final width = option.w ?? 0;
+    final height = option.h ?? 0;
     return AurisPlayerTrack(
       type: type,
       groupId: groupId,
       index: index,
       selected: selected,
       language: language,
-      label: option.label,
+      label: option.title ?? '',
       codec: codec,
       channels: channels,
       bitrate: bitrate,

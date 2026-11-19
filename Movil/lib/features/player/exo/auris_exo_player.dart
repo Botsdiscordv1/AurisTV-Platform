@@ -2,19 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../../../core/config/player_config.dart';
 
 /// Configuración del motor de reproducción de Android.
 ///
-/// `media_kit` (mpv) sigue siendo el motor por defecto: el motor nativo
-/// Media3/ExoPlayer se activa compilando con
-/// `--dart-define=PLAYER_ENGINE=exo` y solo cuando esté verificado en device.
+/// Cambia [kSelectedPlayerEngine] en `core/config/player_config.dart`
+/// para alternar entre 'exo' (Media3) y 'media_kit' (MPV).
 class ExoPlayerConfig {
   ExoPlayerConfig._();
 
-  static const String engine =
-      String.fromEnvironment('PLAYER_ENGINE', defaultValue: 'media_kit');
+  static const String engine = kSelectedPlayerEngine;
 
-  /// `true` cuando la build pidió el motor nativo.
+  /// `true` cuando la configuración pide el motor nativo ExoPlayer.
   static bool get useExoPlayer => engine == 'exo';
 }
 

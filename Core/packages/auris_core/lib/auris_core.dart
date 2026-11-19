@@ -111,6 +111,8 @@ export 'presentation/widgets/skeleton_container.dart';
 export 'presentation/widgets/row_skeleton.dart';
 export 'presentation/widgets/season_badge.dart';
 export 'presentation/widgets/mini_player_bar.dart';
+export 'player/auris_player.dart';
+export 'player/exo_player.dart';
 export 'presentation/widgets/focusable_poster_card.dart';
 export 'presentation/widgets/focusable_expandable_poster_card.dart';
 export 'presentation/widgets/focusable_wide_card.dart';

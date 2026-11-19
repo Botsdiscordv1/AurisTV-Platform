@@ -9,6 +9,15 @@ import '../../auris_core.dart';
 import 'playback_config_provider.dart';
 import 'playback_history_provider.dart';
 
+
+/// Provider que expone el motor de reproduccion seleccionado mediante PLAYER_ENGINE.
+/// Se inicializa una sola vez al iniciar la app y es accesible desde cualquier
+/// parte del arbol de widgets/riverpod.
+final playerEngineProvider = StateProvider<String>((ref) {
+  // Este valor se sobreescribe en main.dart despues de leer el environment variable.
+  // Se hace asi para que el ActivePlayerNotifier pueda decidir que player crear.
+  return "media_kit"; // default
+});
 enum PlayerUIState { none, mini, full, pip }
 
 /// Etiqueta de episodio `T1:E1 Título` (o `T1:E1` sin título / tal cual si
