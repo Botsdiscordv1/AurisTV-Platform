@@ -15,6 +15,9 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
+import com.auristv.oficial.exo.ExoPlayerRegistry
+import com.auristv.oficial.exo.ExoVideoSurfaceFactory
+import com.auristv.oficial.exo.ExoVideoSurfaceView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -153,6 +156,14 @@ class MainActivity: AudioServiceFragmentActivity() {
             "auris/mobile-video-surface",
             MobileVideoSurfaceFactory(flutterEngine.dartExecutor.binaryMessenger),
         )
+
+        // Motor nativo Android (Media3 / ExoPlayer): superficie + canal de
+        // control. Solo actúa si Dart compila con PLAYER_ENGINE=exo.
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            ExoVideoSurfaceView.VIEW_TYPE,
+            ExoVideoSurfaceFactory(),
+        )
+        installExoPlayerChannel(flutterEngine)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BRIGHTNESS_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -387,6 +398,80 @@ class MainActivity: AudioServiceFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /// Control del motor ExoPlayer: un canal, motores indexados por `playerId`.
+    private fun installExoPlayerChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "auris/exo_player")
+            .setMethodCallHandler { call, result ->
+                val args = call.arguments as? Map<*, *>
+                val playerId = (args?.get("playerId") as? Number)?.toInt() ?: -1
+
+                if (call.method == "create") {
+                    ExoPlayerRegistry.create(this, playerId, flutterEngine.dartExecutor.binaryMessenger)
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                if (call.method == "dispose") {
+                    ExoPlayerRegistry.dispose(playerId)
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+
+                val engine = ExoPlayerRegistry.get(playerId)
+                if (engine == null) {
+                    result.error("NO_ENGINE", "player $playerId no creado", null)
+                    return@setMethodCallHandler
+                }
+
+                when (call.method) {
+                    "open" -> {
+                        val rawHeaders = args?.get("headers") as? Map<*, *>
+                        val headers = rawHeaders
+                            ?.mapKeys { it.key.toString() }
+                            ?.mapValues { it.value?.toString() ?: "" }
+                            ?: emptyMap<String, String>()
+                        engine.open(
+                            url = args?.get("url") as? String ?: "",
+                            headers = headers,
+                            startMs = (args?.get("startMs") as? Number)?.toLong() ?: 0L,
+                            autoplay = args?.get("autoplay") as? Boolean ?: true,
+                        )
+                        result.success(null)
+                    }
+                    "play" -> { engine.play(); result.success(null) }
+                    "pause" -> { engine.pause(); result.success(null) }
+                    "stop" -> { engine.stop(); result.success(null) }
+                    "seek" -> {
+                        engine.seekTo((args?.get("positionMs") as? Number)?.toLong() ?: 0L)
+                        result.success(null)
+                    }
+                    "setRate" -> {
+                        engine.setRate((args?.get("rate") as? Number)?.toFloat() ?: 1f)
+                        result.success(null)
+                    }
+                    "setVolume" -> {
+                        engine.setVolume((args?.get("volume") as? Number)?.toDouble() ?: 1.0)
+                        result.success(null)
+                    }
+                    "selectAudioTrack" -> {
+                        engine.selectAudioTrack(
+                            (args?.get("groupId") as? Number)?.toInt() ?: -1,
+                            (args?.get("index") as? Number)?.toInt() ?: -1,
+                        )
+                        result.success(null)
+                    }
+                    "selectTextTrack" -> {
+                        engine.selectTextTrack(
+                            (args?.get("groupId") as? Number)?.toInt() ?: -1,
+                            (args?.get("index") as? Number)?.toInt() ?: -1,
+                        )
+                        result.success(null)
+                    }
+                    "disableTextTracks" -> { engine.disableTextTracks(); result.success(null) }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     /// Google Cast nativo (Chromecast): registra el canal una única vez.

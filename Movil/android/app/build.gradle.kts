@@ -81,4 +81,13 @@ dependencies {
     // para el MediaRouteChooserDialog). El App ID del receptor vive en
     // CastOptionsProvider.kt (placeholder CC1AD845 = Default Media Receiver).
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
+
+    // Motor nativo Android (Media3 / ExoPlayer). Sustituye a mpv (media_kit)
+    // cuando la build usa --dart-define=PLAYER_ENGINE=exo.
+    val media3Version = "1.11.1"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-datasource:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
 }

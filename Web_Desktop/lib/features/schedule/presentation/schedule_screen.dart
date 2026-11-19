@@ -55,7 +55,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         if (context.canPop()) {
           context.pop();
         } else {
-          context.go('/calendario');
+          // Sin historial (entrada directa por URL): volvemos al inicio en
+          // lugar de re-navegar a /calendario, que dejaba el back sin efecto.
+          context.go('/inicio');
         }
       },
       child: Scaffold(
@@ -66,7 +68,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             if (context.canPop()) {
               context.pop();
             } else {
-              context.go('/calendario');
+              context.go('/inicio');
             }
           },
         ),

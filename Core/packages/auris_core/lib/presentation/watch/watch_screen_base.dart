@@ -255,6 +255,12 @@ class _WatchScreenBaseState extends ConsumerState<WatchScreenBase> {
     final bool isDesktopWeb = MediaQuery.sizeOf(context).width >= 1024;
     final bool effectiveTheaterMode = widget.isTheaterMode || ((isTheme || isMovie) && isDesktopWeb);
 
+    assert(() {
+      debugPrint('[AMBIENT] art source: enabled=${widget.isAmbientGlowEnabled} '
+          'banner=${widget.bannerUrl ?? "NULL"} poster=${widget.posterUrl ?? "NULL"}');
+      return true;
+    }());
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: AdaptiveWatchLayout(

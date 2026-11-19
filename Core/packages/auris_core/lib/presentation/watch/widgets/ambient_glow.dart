@@ -93,18 +93,21 @@ class AmbientGlow extends ConsumerWidget {
     // dejaba el rectángulo del halo en negro. Aquí solo se atenúa el arte.
     // Con frame del video disponible se usan sus colores en vez del arte.
     final AmbientFrame? frame = ref.watch(ambientVideoProvider);
+    assert(() {
+      debugPrint('[AMBIENT] glow usa frame=${frame != null} '
+          'bytes=${frame?.bytes.length ?? 0} art=$imageUrl');
+      return true;
+    }());
     return IgnorePointer(
       child: Opacity(
         opacity: opacity,
+        // La máscara radial del player no sirve aquí: esta capa mide toda la
+        // banda de página (~2160×803) y un radio de medio lado menor dejaba el
+        // color en el centro, justo detrás del reproductor, así que no se veía
+        // nada. En la capa de página el recorte y el degradado vertical los
+        // pone el layout, aquí el frame solo se estira como color de fondo.
         child: frame != null
-            ? LayoutBuilder(
-                builder: (context, constraints) => AmbientVideoLayer(
-                  frame: frame,
-                  // Radio radial geométrico del APK (`rkd.b`): mitad del lado
-                  // menor del vídeo, en dp.
-                  radius: constraints.biggest.shortestSide / 2,
-                ),
-              )
+            ? AmbientVideoLayer(frame: frame)
             : AmbientArtImage(
                 imageUrl: imageUrl,
                 sigma: blurSigma,

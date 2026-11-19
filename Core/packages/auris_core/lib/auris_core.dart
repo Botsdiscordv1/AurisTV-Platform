@@ -149,6 +149,7 @@ export 'presentation/watch/watch_screen.dart';
 export 'presentation/watch/watch_screen_base.dart';
 export 'presentation/watch/adaptive_watch_layout.dart';
 export 'presentation/watch/widgets/clean_embedded_player.dart';
+export 'presentation/watch/widgets/embedded_player_config.dart';
 export 'presentation/watch/widgets/watch_top_bar.dart';
 export 'presentation/watch/widgets/watch_episode_metadata.dart';
 export 'presentation/watch/widgets/watch_action_bar.dart';

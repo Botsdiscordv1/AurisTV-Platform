@@ -55,6 +55,8 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.currentSubtitleLabel,
     this.hasQualityOptions = true,
     this.cinematicAmbient = false,
+    this.inputMode = EmbeddedInputMode.auto,
+    this.videoLayerBuilder,
     this.onBack,
     this.showBackButton,
     this.video720,
@@ -103,6 +105,16 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
   /// del player embebido, más tenue y solo en los bordes.
   final bool cinematicAmbient;
 
+  /// Cómo recibe la entrada este player. `auto` resuelve por plataforma:
+  /// hover + teclado en Web/Desktop, toque en Android/iOS.
+  final EmbeddedInputMode inputMode;
+
+  /// Superficie de vídeo propia de la plataforma (p. ej. `SurfaceView` en
+  /// Android). Con `null` se usa la textura de `media_kit` (`Video`), que es el
+  /// comportamiento de Web/Desktop. Los controles y el estado siguen siendo
+  /// los de este widget.
+  final EmbeddedVideoLayerBuilder? videoLayerBuilder;
+
   @override
   ConsumerState<CleanEmbeddedPlayer> createState() => _CleanEmbeddedPlayerState();
 }
@@ -119,6 +131,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   StreamSubscription<int?>? _heightSub;
   int? _videoWidth;
   int? _videoHeight;
+
+  /// Controller de respaldo: se crea **una vez** por player. Antes se creaba
+  /// dentro de `build`, así que cada rebuild montaba un controller nuevo y en
+  /// Android eso recrea el vídeo.
+  VideoController? _fallbackController;
+  Player? _fallbackControllerPlayer;
 
   bool _showControls = false;
   bool _isPlaying = false;
@@ -149,6 +167,10 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   double _playbackSpeed = 1.0;
   Timer? _sleepTimer;
   Timer? _ambientTimer;
+  Timer? _ambientBootTimer;
+  int _ambientBootTries = 0;
+  int _ambientRetryTries = 0;
+  int _ambientFails = 0;
   int _ambientSequence = 0;
   int _sleepTimerMinutes = 0;
   String _sleepTimerLabel = 'No';
@@ -180,8 +202,18 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         const Duration(milliseconds: 5000),
         (_) => _sampleAmbient(),
       );
-      // Primera muestra apenas haya frame, sin esperar el primer tick.
-      Timer(const Duration(milliseconds: 1200), _sampleAmbient);
+      // Primer frame: media_kit crea el `<video>` después del primer build y
+      // tarda en tener metadata, así que se reintenta cada 300 ms hasta
+      // conseguirlo (máx. ~6 s) en vez de esperar un único intento o el tick de
+      // 5 s. Sin esto el halo se quedaba con el arte del contenido mucho rato.
+      _ambientBootTimer = Timer.periodic(
+        const Duration(milliseconds: 300),
+        (timer) {
+          _ambientBootTries++;
+          _sampleAmbient();
+          if (_ambientSequence > 0 || _ambientBootTries >= 20) timer.cancel();
+        },
+      );
     }
     // Post-frame callback para asegurar que el video empiece a reproducirse
     // después de que el primer frame se carga. En Web a veces el autoplay se
@@ -712,8 +744,27 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     // mostrar ese frame, no el póster del episodio.
     if (!mounted) return;
     final bytes = sampleVideoAmbientFrame();
-    if (bytes == null || bytes.isEmpty) return;
+    if (bytes == null || bytes.isEmpty) {
+      // Fallo transitorio típico: el `<video>` se recrea al reapuntar el stream
+      // (o el canvas se contamina hasta que se reaplica CORS). En vez de esperar
+      // los 5 s del tick, se reintenta en breve unas cuantas veces.
+      if (_ambientRetryTries < 3) {
+        _ambientRetryTries++;
+        Timer(const Duration(milliseconds: 700), _sampleAmbient);
+        return;
+      }
+      // Reintentos agotados: el frame no se puede leer (canvas contaminado por
+      // CORS, por ejemplo). Se suelta el último frame para que el halo vuelva al
+      // arte del contenido en vez de quedarse con un color viejo y oscuro.
+      _ambientFails++;
+      if (_ambientFails >= 2 && ref.read(ambientVideoProvider) != null) {
+        ref.read(ambientVideoProvider.notifier).state = null;
+      }
+      return;
+    }
 
+    _ambientRetryTries = 0;
+    _ambientFails = 0;
     _ambientSequence++;
     ref.read(ambientVideoProvider.notifier).state = AmbientFrame(
       bytes: bytes,
@@ -724,6 +775,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   @override
   void dispose() {
     _ambientTimer?.cancel();
+    _ambientBootTimer?.cancel();
     _holdTimer?.cancel();
     _focusNode.dispose();
     _sleepTimer?.cancel();
@@ -739,6 +791,60 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     super.dispose();
   }
 
+  /// Entrada táctil resuelta para este player.
+  bool get _isTouchInput => isEmbeddedTouchInput(widget.inputMode);
+
+  /// El slider de volumen solo se expande con hover (ratón) o al arrastrarlo.
+  bool get _isVolumeExpanded =>
+      _isVolumeDragging || (!_isTouchInput && _isVolumeHovered);
+
+  /// Controller de respaldo estable para el player activo.
+  VideoController? _fallbackControllerFor(Player? player) {
+    if (player == null) return null;
+    if (identical(_fallbackControllerPlayer, player)) return _fallbackController;
+    _fallbackControllerPlayer = player;
+    _fallbackController = VideoController(
+      player,
+      configuration: const VideoControllerConfiguration(
+        androidAttachSurfaceAfterVideoParameters: false,
+      ),
+    );
+    return _fallbackController;
+  }
+
+  /// Capa de vídeo: superficie inyectada por la plataforma o textura de
+  /// `media_kit`. El hueco de layout es el mismo en los dos casos.
+  Widget _buildVideoLayer(
+    BuildContext context,
+    Player? player,
+    VideoController? controller,
+  ) {
+    final builder = widget.videoLayerBuilder;
+    if (builder != null && player != null) {
+      return builder(
+        context,
+        player: player,
+        controller: controller,
+        aspectRatio: _videoAspect,
+      );
+    }
+    if (controller == null) return const ColoredBox(color: Colors.black);
+    // El video se ajusta a su relación de aspecto real: así el `<video>` nunca
+    // queda con barras negras propias y el espacio sobrante de la tarjeta lo
+    // rellena la capa ambiente.
+    return Center(
+      child: Container(
+        color: Colors.black,
+        child: Video(
+          controller: controller,
+          aspectRatio: _videoAspect,
+          fill: Colors.black,
+          controls: NoVideoControls,
+        ),
+      ),
+    );
+  }
+
   String _formatDuration(Duration d) {
     final int minutes = d.inMinutes;
     final int seconds = d.inSeconds % 60;
@@ -749,15 +855,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   Widget build(BuildContext context) {
     final active = ref.watch(activePlayerProvider);
     final player = active.player;
-    final controller = active.controller ??
-        (player != null
-            ? VideoController(
-                player,
-                configuration: const VideoControllerConfiguration(
-                  androidAttachSurfaceAfterVideoParameters: false,
-                ),
-              )
-            : null);
+    final controller = active.controller ?? _fallbackControllerFor(player);
 
     final bool isInitialLoading = !_hasLoadedFirstFrame && !_isPlaying && _position.inMilliseconds == 0;
     final bool isTabletOrDesktop = MediaQuery.sizeOf(context).width >= 768;
@@ -817,12 +915,16 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
     return Focus(
       focusNode: _focusNode,
-      autofocus: true,
-      onKeyEvent: (node, event) => _handleKeyEvent(node, event),
+      // En táctil no se pide foco (se lo quitaría a la pantalla) ni se atiende
+      // teclado, que no existe en el dispositivo.
+      autofocus: !_isTouchInput,
+      onKeyEvent: _isTouchInput ? null : (node, event) => _handleKeyEvent(node, event),
       child: MouseRegion(
-        onHover: (_) {
-          if (!_showControls) _toggleControls();
-        },
+        onHover: _isTouchInput
+            ? null
+            : (_) {
+                if (!_showControls) _toggleControls();
+              },
         child: GestureDetector(
           onTap: () {
             if (_isHolding2x) return;
@@ -838,27 +940,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               _buildAmbientLightingOverlay(),
 
               // 1. Capa de Video real
-              controller != null
-                  ? Positioned.fill(
-                      // El video se ajusta a su relación de aspecto real: así el
-                      // `<video>` nunca queda con barras negras propias y el
-                      // espacio sobrante de la tarjeta lo rellena la capa
-                      // ambiente.
-                      child: Center(
-                                                  child: Container(
-                                                    color: Colors.black,
-                                                    child: Video(
-                                                      controller: controller,
-                                                      aspectRatio: _videoAspect,
-                                                      fill: Colors.black,
-                                                      controls: NoVideoControls,
-                                                    ),
-                                                  ),
-                      ),
-                    )
-                  : const Positioned.fill(
-                      child: ColoredBox(color: Colors.black),
-                    ),
+              // La superficie la puede inyectar la plataforma (Android nativo);
+              // sin inyección se usa la textura de media_kit, como en Web.
+              Positioned.fill(
+                child: _buildVideoLayer(context, player, controller),
+              ),
 
               // 2. Fase de Carga Inicial
               isInitialLoading
@@ -1197,7 +1283,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                           child: TweenAnimationBuilder<double>(
                                             tween: Tween<double>(
                                               begin: 40.0,
-                                              end: (_isVolumeHovered || _isVolumeDragging) ? 122.0 : 40.0,
+                                              end: (_isVolumeExpanded) ? 122.0 : 40.0,
                                             ),
                                             duration: const Duration(milliseconds: 250),
                                             curve: Curves.easeInOutCubic,
@@ -1218,7 +1304,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                   child: Stack(
                                                     alignment: Alignment.centerLeft,
                                                     children: [
-                                                      if (_isVolumeHovered || _isVolumeDragging)
+                                                      if (_isVolumeExpanded)
                                                         Positioned.fill(
                                                           child: Center(
                                                             child: Container(
@@ -1255,13 +1341,13 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                           AnimatedContainer(
                                                             duration: const Duration(milliseconds: 250),
                                                             curve: Curves.easeInOutCubic,
-                                                            width: (_isVolumeHovered || _isVolumeDragging) ? 76.0 : 0.0,
+                                                            width: (_isVolumeExpanded) ? 76.0 : 0.0,
                                                             child: AnimatedOpacity(
-                                                              opacity: (_isVolumeHovered || _isVolumeDragging) ? 1.0 : 0.0,
+                                                              opacity: (_isVolumeExpanded) ? 1.0 : 0.0,
                                                               duration: const Duration(milliseconds: 200),
                                                               child: SizedBox(
                                                                 width: 76.0,
-                                                                child: (_isVolumeHovered || _isVolumeDragging)
+                                                                child: (_isVolumeExpanded)
                                                                     ? _YouTubeVolumeSlider(
                                                                         volume: _volume,
                                                                         onVolumeChanged: (val) {
@@ -1313,7 +1399,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                             child: Stack(
                                               alignment: Alignment.center,
                                               children: [
-                                                if (_isTimeHovered)
+                                                if (_isTimeHovered && !_isTouchInput)
                                                   Positioned.fill(
                                                     child: Padding(
                                                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),

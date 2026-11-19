@@ -78,19 +78,33 @@ class UrlUtils {
     };
 
     try {
-      // Usar goNamed con el nombre de la ruta 'watch' y pasar token y slug como pathParameters
-      // y queryParameters para que el router siempre reconstruya con los datos exactos del nuevo episodio
-      GoRouter.of(context).goNamed(
-        'watch',
-        pathParameters: {
-          'token': token,
-          'slug': effectiveSlug,
-        },
-        queryParameters: queryParams,
-        extra: player,
-      );
-      // goNamed is synchronous, so we complete the Future with null
-      // The navigation happens immediately via GoRouter
+      // Usar el nombre de la ruta 'watch' y pasar token y slug como pathParameters
+      // y queryParameters para que el router siempre reconstruya con los datos exactos del nuevo episodio.
+      //
+      // `push` (en lugar de `go`) conserva la ficha de contenido en el stack: al
+      // cerrar el player se vuelve a ella con su estado y el historial sigue
+      // intacto. Con `go` la pila se reemplazaba por `/watch`, y el back
+      // posterior caía en fallbacks `go(...)` hasta quedar atrapado en la ficha.
+      final router = GoRouter.of(context);
+      final pathParams = {'token': token, 'slug': effectiveSlug};
+      if (currentUri.startsWith('/watch')) {
+        // Ya estamos en el player (mini player, control remoto): reemplazamos
+        // el episodio actual en vez de apilar otro player encima.
+        router.goNamed(
+          'watch',
+          pathParameters: pathParams,
+          queryParameters: queryParams,
+          extra: player,
+        );
+      } else {
+        router.pushNamed(
+          'watch',
+          pathParameters: pathParams,
+          queryParameters: queryParams,
+          extra: player,
+        );
+      }
+      // La navegación es síncrona; el Future se completa con null.
       return null;
     } catch (_) {
       // Sin GoRouter por encima (contexto de diálogo): camino antiguo.

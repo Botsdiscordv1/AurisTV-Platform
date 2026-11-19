@@ -76,7 +76,6 @@ class WatchScreen extends ConsumerStatefulWidget {
 
 class _WatchScreenState extends ConsumerState<WatchScreen> {
   bool _isTheaterMode = false;
-  bool _isAmbientLightingEnabled = true;
 
   /// Modo pantalla completa real (solo Web): el navegador entra en fullscreen
   /// y la WatchScreen se colapsa al reproductor.
@@ -262,6 +261,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     final effectiveOnSelected = widget.onEpisodeSelected ?? _handleEpisodeSelected;
 
     // Player compartido entre el layout normal y el modo pantalla completa.
+    // Modo ambiente: el ajuste vive en `settingsProvider` (persistido y
+    // compartido con el resto de plataformas), no en un flag de esta pantalla.
+    final bool isAmbientEnabled =
+        ref.watch(settingsProvider.select((s) => s.ambientModeEnabled));
+
     final Widget cleanPlayerWidget = CleanEmbeddedPlayer(
       // ValueKey garantiza que el widget se reconstruye cuando cambia
       // el episodio o la URL, forzando la carga limpia del nuevo episodio
@@ -285,10 +289,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       isTheaterMode: _isTheaterMode,
       onTheaterModeToggle: () =>
           _setViewMode(() => setState(() => _isTheaterMode = !_isTheaterMode)),
-      isAmbientLightingEnabled: _isAmbientLightingEnabled,
+      isAmbientLightingEnabled: isAmbientEnabled,
       cinematicAmbient: _isFullscreen,
       onAmbientLightingToggle: (val) =>
-          setState(() => _isAmbientLightingEnabled = val),
+          ref.read(settingsProvider.notifier).setAmbientModeEnabled(val),
       onBack: _isFullscreen ? _toggleFullscreen : _handleBackToContent,
       showBackButton: _isFullscreen ? true : null,
       video720: widget.video720,
@@ -300,7 +304,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         // WatchScreenBase se mantiene montado para que su dispose no detenga
         // el motor de reproducción al entrar/salir de pantalla completa.
         WatchScreenBase(
-      isAmbientGlowEnabled: _isAmbientLightingEnabled,
+      isAmbientGlowEnabled: isAmbientEnabled,
       contentId: widget.contentId,
       sourceUrl: widget.sourceUrl,
       source: widget.source,
@@ -372,6 +376,13 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   }
 
   void _handleBackToContent() {
+    // El player se abre con `push`: volver con `pop` conserva la ficha y su
+    // estado, y mantiene el historial para que el back siga funcionando en
+    // cadena (ficha -> calendario -> inicio).
+    if (context.canPop()) {
+      context.pop();
+      return;
+    }
     if (UrlUtils.lastContentUri != null && UrlUtils.lastContentUri!.isNotEmpty) {
       context.go(UrlUtils.lastContentUri!, extra: UrlUtils.lastContentExtra);
     } else {

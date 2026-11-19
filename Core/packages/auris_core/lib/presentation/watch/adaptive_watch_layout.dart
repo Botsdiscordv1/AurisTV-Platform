@@ -9,7 +9,7 @@ import '../../core/config/brand_colors.dart';
 /// - **Tablet / Móvil Horizontal (768px - 1024px):** Layout dividido en dos columnas.
 /// - **Web / Desktop (> 1024px):** TopBar superior con Breadcrumbs, Columna principal izquierda
 ///   (Player + Metadatos) y Cola Lateral derecha, con soporte fluido para Modo Teatro.
-class AdaptiveWatchLayout extends StatelessWidget {
+class AdaptiveWatchLayout extends StatefulWidget {
   const AdaptiveWatchLayout({
     super.key,
     required this.playerWidget,
@@ -49,8 +49,99 @@ class AdaptiveWatchLayout extends StatelessWidget {
   final String? ambientArtUrl;
 
   @override
+  State<AdaptiveWatchLayout> createState() => _AdaptiveWatchLayoutState();
+}
+
+class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
+  /// Controlador del scroll de escritorio: la capa de ambiente se desplaza con
+  /// el contenido leyendo su offset.
+  final ScrollController _scrollController = ScrollController();
+
+  /// Offset actual del scroll, para mover el ambiente junto con el contenido.
+  final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_handleScroll);
+  }
+
+  void _handleScroll() {
+    if (!_scrollController.hasClients) return;
+    final double value = _scrollController.offset;
+    // Umbral para no notificar en cada subpíxel.
+    if ((value - _scrollOffset.value).abs() < 0.5) return;
+    _scrollOffset.value = value;
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_handleScroll);
+    _scrollController.dispose();
+    _scrollOffset.dispose();
+    super.dispose();
+  }
+
+  /// Escenario del reproductor en tablet/móvil: el vídeo ocupa todo el ancho,
+  /// así que el halo ambiental se derrama por debajo en vez de a los lados (no
+  /// hay sitio). Es la misma capa `AmbientGlow` + fundido que el escritorio,
+  /// para que el modo ambiente sea un único efecto en todas las plataformas.
+  Widget _buildCompactPlayerStage(double width) {
+    final String? art = widget.ambientArtUrl;
+    final Widget player = AspectRatio(
+      aspectRatio: 16 / 9,
+      child: widget.playerWidget,
+    );
+    if (art == null) return player;
+
+    final double playerHeight = width * 9 / 16;
+    final double spill = AmbientGlow.bleed;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -AmbientGlow.bleed,
+          right: -AmbientGlow.bleed,
+          top: 0,
+          height: playerHeight + spill,
+          child: IgnorePointer(
+            // Mismo tratamiento que la capa de escritorio: el color se disuelve
+            // con una máscara de alfa en vez de quedar tapado por una capa
+            // opaca, y `RepaintBoundary` compone antes de enmascarar.
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (Rect bounds) {
+                final double h = bounds.height;
+                final double fadeStart =
+                    h <= spill ? 0.0 : (h - spill) / h;
+                return LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: const [
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0x00FFFFFF),
+                  ],
+                  stops: [0.0, fadeStart, 1.0],
+                ).createShader(bounds);
+              },
+              child: RepaintBoundary(
+                child: ClipRect(
+                  child: AmbientGlow(imageUrl: art),
+                ),
+              ),
+            ),
+          ),
+        ),
+        player,
+      ],
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final Widget? activeRightWidget = rightColumnWidget ?? playlistSidebarWidget;
+    final Widget? activeRightWidget =
+        widget.rightColumnWidget ?? widget.playlistSidebarWidget;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -60,29 +151,49 @@ class AdaptiveWatchLayout extends StatelessWidget {
         final bool isTabletWidth = width >= 768 && width < 1024;
         final bool isMobile = width < 768;
 
-        return Column(
+        // En escritorio (normal, sin teatro ni pantalla completa) el ambiente se
+        // pinta a nivel de página, detrás del topbar: así su color tiñe la barra
+        // superior y llega hasta unos px por debajo del reproductor, en vez de
+        // quedar recortado por el `ScrollView`.
+        final bool usePageAmbient =
+            isDesktopWeb && !widget.isTheaterMode && !widget.isFullscreen;
+        assert(() {
+          debugPrint('[AMBIENT] layout ${width.toStringAsFixed(1)}x${height.toStringAsFixed(1)} '
+              'desktop=$isDesktopWeb theater=${widget.isTheaterMode} full=${widget.isFullscreen} '
+              'pageAmbient=$usePageAmbient art=${widget.ambientArtUrl ?? "NULL"}');
+          return true;
+        }());
+
+        final Widget body = Column(
           children: [
             // TopBar Superior (Breadcrumbs & Acciones): Oculto en móvil (<768px), visible en Tablet y Desktop (>=768px).
             // En pantalla completa se oculta con `Offstage` (no se quita de la
             // lista) para no desplazar el índice del reproductor.
-            if (topBarWidget != null && !isMobile)
-              Offstage(offstage: isFullscreen, child: topBarWidget!),
+            if (widget.topBarWidget != null && !isMobile)
+              Offstage(
+                offstage: widget.isFullscreen,
+                child: widget.topBarWidget!,
+              ),
 
             Expanded(
               child: Builder(
                 builder: (context) {
                   // Pantalla completa usa el layout de escritorio aunque la
                   // ventana sea angosta: el player debe ocupar todo el viewport.
-                  if (isDesktopWeb || isFullscreen) {
-                    final double stageHeight = (height * 0.78).clamp(480.0, 850.0);
+                  if (isDesktopWeb || widget.isFullscreen) {
+                    final double stageHeight =
+                        (height * 0.78).clamp(480.0, 850.0);
 
                     return SingleChildScrollView(
+                      controller: _scrollController,
                       child: AnimatedPadding(
                         duration: const Duration(milliseconds: 300),
                         curve: Curves.easeInOutCubic,
                         padding: EdgeInsets.symmetric(
-                          horizontal: isTheaterMode || isFullscreen ? 0 : 24,
-                          vertical: isTheaterMode || isFullscreen ? 0 : 24,
+                          horizontal: widget.isTheaterMode || widget.isFullscreen ? 0 : 24,
+                          // Separación mínima bajo el topbar: la tarjeta del
+                          // reproductor queda pegada a la barra.
+                          vertical: widget.isTheaterMode || widget.isFullscreen ? 0 : 4,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,7 +203,7 @@ class AdaptiveWatchLayout extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
-                                  flex: isTheaterMode ? 10 : 7,
+                                  flex: widget.isTheaterMode ? 10 : 7,
                                   child: LayoutBuilder(
                                     builder: (context, playerConstraints) {
                                       final double playerWidth =
@@ -101,11 +212,16 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                       // todo el ancho (controles de extremo a
                                       // extremo) con el vídeo centrado dentro a su
                                       // propio formato.
-                                      final double playerHeight = isFullscreen
+                                      final double playerHeight = widget.isFullscreen
                                           ? height
-                                          : (isTheaterMode
+                                          : (widget.isTheaterMode
                                               ? stageHeight
                                               : playerWidth * 9 / 16);
+                                      assert(() {
+                                        debugPrint('[AMBIENT] player real '
+                                            '${playerWidth.toStringAsFixed(1)}x${playerHeight.toStringAsFixed(1)}');
+                                        return true;
+                                      }());
                                       return Stack(
                                         clipBehavior: Clip.none,
                                         children: [
@@ -119,7 +235,7 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                             child: IgnorePointer(
                                               child: AnimatedOpacity(
                                                 duration: const Duration(milliseconds: 300),
-                                                opacity: isTheaterMode || isFullscreen ? 0 : 1,
+                                                opacity: widget.isTheaterMode || widget.isFullscreen ? 0 : 1,
                                                 child: DecoratedBox(
                                                   decoration: BoxDecoration(
                                                     borderRadius: BorderRadius.circular(12),
@@ -143,9 +259,16 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                             child: IgnorePointer(
                                               child: AnimatedOpacity(
                                                 duration: const Duration(milliseconds: 300),
-                                                opacity: isTheaterMode || isFullscreen ? 0 : 1,
-                                                child: ambientArtUrl != null
-                                                    ? AmbientGlow(imageUrl: ambientArtUrl!)
+                                                opacity: widget.isTheaterMode || widget.isFullscreen ? 0 : 1,
+                                                // El halo de página ya cubre este
+                                                // caso: aquí se deja el slot
+                                                // vacío para no duplicar capas
+                                                // (el hueco se conserva para que
+                                                // el reproductor no cambie de
+                                                // índice en el `Stack`).
+                                                child: (widget.ambientArtUrl != null &&
+                                                        !usePageAmbient)
+                                                    ? AmbientGlow(imageUrl: widget.ambientArtUrl!)
                                                     : const SizedBox.shrink(),
                                               ),
                                             ),
@@ -161,9 +284,9 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                             height: playerHeight,
                                             clipBehavior: Clip.antiAlias,
                                             decoration: BoxDecoration(
-                                              color: isTheaterMode || isFullscreen ? Colors.black : null,
-                                              borderRadius: BorderRadius.circular(isTheaterMode || isFullscreen ? 0 : 12),
-                                              boxShadow: isTheaterMode || isFullscreen
+                                              color: widget.isTheaterMode || widget.isFullscreen ? Colors.black : null,
+                                              borderRadius: BorderRadius.circular(widget.isTheaterMode || widget.isFullscreen ? 0 : 12),
+                                              boxShadow: widget.isTheaterMode || widget.isFullscreen
                                                   ? const <BoxShadow>[]
                                                   : [
                                                       BoxShadow(
@@ -173,14 +296,14 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                                       ),
                                                     ],
                                             ),
-                                            child: playerWidget,
+                                            child: widget.playerWidget,
                                           ),
                                         ],
                                       );
                                     },
                                   ),
                                 ),
-                                if (!isTheaterMode && !isFullscreen && activeRightWidget != null) ...[
+                                if (!widget.isTheaterMode && !widget.isFullscreen && activeRightWidget != null) ...[
                                   const SizedBox(width: 24),
                                   Expanded(
                                     flex: 3,
@@ -189,7 +312,7 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                         // Si la altura no está acotada (dentro de SingleChildScrollView),
                                         // calculamos una altura armónica igual a la del reproductor 16:9
                                         final double playerEstimatedHeight =
-                                            (width - (isTheaterMode ? 0 : 48) - 24) * 0.7 * (9 / 16);
+                                            (width - (widget.isTheaterMode ? 0 : 48) - 24) * 0.7 * (9 / 16);
                                         final double calculatedHeight =
                                             playerEstimatedHeight > 200 ? playerEstimatedHeight : 450.0;
                                         return SizedBox(
@@ -205,7 +328,7 @@ class AdaptiveWatchLayout extends StatelessWidget {
 
                             // En pantalla completa esta fila se omite: va después del
                             // reproductor, así que no altera su posición en el árbol.
-                            if (!isFullscreen) ...[
+                            if (!widget.isFullscreen) ...[
                               const SizedBox(height: 20),
 
                               // Fila 2: Detalles (flex 7) y Lista de Episodios (flex 3 solo en Modo Teatro)
@@ -213,8 +336,8 @@ class AdaptiveWatchLayout extends StatelessWidget {
                               duration: const Duration(milliseconds: 300),
                               curve: Curves.easeInOutCubic,
                               padding: EdgeInsets.symmetric(
-                                horizontal: isTheaterMode ? 32 : 0,
-                                vertical: isTheaterMode ? 12 : 0,
+                                horizontal: widget.isTheaterMode ? 32 : 0,
+                                vertical: widget.isTheaterMode ? 12 : 0,
                               ),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,19 +347,19 @@ class AdaptiveWatchLayout extends StatelessWidget {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        metadataWidget,
-                                        actionBarWidget,
+                                        widget.metadataWidget,
+                                        widget.actionBarWidget,
                                         const Divider(color: Colors.white10, height: 24),
-                                        synopsisWidget,
-                                        if (rightColumnWidget == null) ...[
+                                        widget.synopsisWidget,
+                                        if (widget.rightColumnWidget == null) ...[
                                           const SizedBox(height: 24),
-                                          nextEpisodeWidget,
-                                          previousEpisodeWidget,
+                                          widget.nextEpisodeWidget,
+                                          widget.previousEpisodeWidget,
                                         ],
                                       ],
                                     ),
                                   ),
-                                  if (isTheaterMode && activeRightWidget != null) ...[
+                                  if (widget.isTheaterMode && activeRightWidget != null) ...[
                                     const SizedBox(width: 32),
                                     Expanded(
                                       flex: 3,
@@ -260,26 +383,23 @@ class AdaptiveWatchLayout extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          AspectRatio(
-                            aspectRatio: 16 / 9,
-                            child: playerWidget,
-                          ),
+                          _buildCompactPlayerStage(width),
                           Padding(
                             padding: const EdgeInsets.all(24),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                metadataWidget,
-                                actionBarWidget,
+                                widget.metadataWidget,
+                                widget.actionBarWidget,
                                 const Divider(color: Colors.white10, height: 24),
-                                synopsisWidget,
+                                widget.synopsisWidget,
                                 const SizedBox(height: 24),
-                                if (mobileEpisodesWidget == null) ...[
-                                  nextEpisodeWidget,
-                                  previousEpisodeWidget,
+                                if (widget.mobileEpisodesWidget == null) ...[
+                                  widget.nextEpisodeWidget,
+                                  widget.previousEpisodeWidget,
                                 ],
-                                if (mobileEpisodesWidget != null)
-                                  mobileEpisodesWidget!,
+                                if (widget.mobileEpisodesWidget != null)
+                                  widget.mobileEpisodesWidget!,
                               ],
                             ),
                           ),
@@ -292,27 +412,25 @@ class AdaptiveWatchLayout extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Reproductor 16:9 arriba
-                          AspectRatio(
-                            aspectRatio: 16 / 9,
-                            child: playerWidget,
-                          ),
+                          // Reproductor 16:9 arriba con el halo ambiental
+                          // derramándose por debajo.
+                          _buildCompactPlayerStage(width),
                           Padding(
                             padding: const EdgeInsets.all(16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                metadataWidget,
-                                actionBarWidget,
+                                widget.metadataWidget,
+                                widget.actionBarWidget,
                                 const Divider(color: Colors.white10, height: 20),
-                                synopsisWidget,
+                                widget.synopsisWidget,
                                 const SizedBox(height: 16),
-                                if (mobileEpisodesWidget == null) ...[
-                                  nextEpisodeWidget,
-                                  previousEpisodeWidget,
+                                if (widget.mobileEpisodesWidget == null) ...[
+                                  widget.nextEpisodeWidget,
+                                  widget.previousEpisodeWidget,
                                 ],
-                                if (mobileEpisodesWidget != null)
-                                  mobileEpisodesWidget!,
+                                if (widget.mobileEpisodesWidget != null)
+                                  widget.mobileEpisodesWidget!,
                               ],
                             ),
                           ),
@@ -324,6 +442,106 @@ class AdaptiveWatchLayout extends StatelessWidget {
               ),
             ),
           ],
+        );
+
+        final String? ambientArtUrl = widget.ambientArtUrl;
+        if (!usePageAmbient || ambientArtUrl == null) return body;
+
+        // Geometría del reproductor en escritorio (misma cuenta que
+        // `playerEstimatedHeight`): padding horizontal de 24 px, vertical de 4
+        // px bajo el topbar, la tarjeta ocupa 7/10 del ancho útil y el resto es
+        // la columna de episodios.
+        const double hPadding = 24;
+        const double vPadding = 4;
+        const double rowGap = 24;
+        final double rowWidth = width - hPadding * 2;
+        final double playerWidth = activeRightWidget != null
+            ? (rowWidth - rowGap) * 0.7
+            : rowWidth;
+        final double playerHeight = playerWidth * 9 / 16;
+        final double topBarHeight =
+            (widget.topBarWidget != null && !isMobile) ? 52.0 : 0.0;
+        // Unos px por debajo de la tarjeta, no los 120 px del bleed lateral.
+        const double bottomSpill = 20;
+        // Largo del fundido: el ambiente se disuelve a lo largo de este tramo y
+        // termina justo en el corte (`bottomSpill` px bajo la tarjeta).
+        const double ambientFade = 80;
+        // Alto medido desde el borde superior de la página hasta `bottomSpill`
+        // px por debajo del reproductor.
+        final double ambientHeight =
+            topBarHeight + vPadding + playerHeight + bottomSpill;
+        assert(() {
+          debugPrint('[AMBIENT] rect h=${ambientHeight.toStringAsFixed(1)} '
+              '(topBar=${topBarHeight.toStringAsFixed(0)} padV=$vPadding '
+              'playerH=${playerHeight.toStringAsFixed(1)} spill=$bottomSpill) '
+              'left=${(-AmbientGlow.bleed).toStringAsFixed(0)} '
+              'width=${(width + AmbientGlow.bleed * 2).toStringAsFixed(1)} '
+              'playerBottom=${(topBarHeight + vPadding + playerHeight).toStringAsFixed(1)}');
+          return true;
+        }());
+
+        // La capa del ambiente se desplaza junto con el contenido: su `top` es
+        // `-offset` del scroll, así no se queda anclada al viewport cubriendo
+        // metadatos cuando el reproductor ya subió.
+        return ValueListenableBuilder<double>(
+          valueListenable: _scrollOffset,
+          // `body` va como `child` para no reconstruir el contenido (ni el
+          // reproductor) en cada tick del scroll.
+          child: body,
+          builder: (context, offset, child) {
+            final double top = -offset;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  left: -AmbientGlow.bleed,
+                  right: -AmbientGlow.bleed,
+                  top: top,
+                  height: ambientHeight,
+                  child: IgnorePointer(
+                    // El ambiente se disuelve hacia el fondo con una máscara de
+                    // alfa (`dstIn`): no hay ninguna capa de color encima, así
+                    // que el color se apaga en vez de quedar tapado (eso era lo
+                    // que producía la banda/hueco bajo el reproductor).
+                    //
+                    // `RepaintBoundary` fuerza una capa propia y la máscara se
+                    // aplica a esa textura ya compuesta, no al `ImageFiltered`
+                    // interno del arte: es lo que evita el fallo de CanvasKit al
+                    // combinar `ShaderMask` + `ImageFiltered`.
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (Rect bounds) {
+                        final double h = bounds.height;
+                        final double fadeStart = h <= ambientFade
+                            ? 0.0
+                            : (h - ambientFade) / h;
+                        return LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: const [
+                            Color(0xFFFFFFFF),
+                            Color(0xFFFFFFFF),
+                            Color(0x00FFFFFF),
+                          ],
+                          stops: [0.0, fadeStart, 1.0],
+                        ).createShader(bounds);
+                      },
+                      child: RepaintBoundary(
+                        // `AmbientGlow` escala el arte 1.12× y lo desenfoca
+                        // (sigma 48), así que pinta fuera de su caja: el
+                        // recorte mantiene el ambiente dentro del rectángulo
+                        // calculado.
+                        child: ClipRect(
+                          child: AmbientGlow(imageUrl: ambientArtUrl),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned.fill(child: child!),
+              ],
+            );
+          },
         );
       },
     );

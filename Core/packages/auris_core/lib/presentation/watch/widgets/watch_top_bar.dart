@@ -62,12 +62,10 @@ class WatchTopBar extends StatelessWidget {
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.65),
-        border: const Border(
-          bottom: BorderSide(color: Colors.white10, width: 0.5),
-        ),
-      ),
+      // Sin fondo ni borde a propósito: con el modo ambiente encendido se ve el
+      // color del thumbnail que pinta `AdaptiveWatchLayout` detrás de la página
+      // y, sin línea divisoria, la barra se funde con el ambiente; con el modo
+      // ambiente apagado se ve el fondo del watch.
       child: Row(
         children: [
           // 1. Botón Volver con animación de Hover
