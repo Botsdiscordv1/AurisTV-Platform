@@ -1,29 +1,46 @@
-# AurisTV - Multi-platform Entertainment System
+# 🚀 AurisTV - Ecosistema Multimedia Multiplataforma
 
-Este repositorio contiene el ecosistema completo de **AurisTV**, organizado bajo una arquitectura de **Monorepo**. Esta estructura separa la lógica de negocio (Core) de las implementaciones visuales para cada dispositivo, permitiendo una máxima reutilización de código.
+Este repositorio contiene el ecosistema completo de **AurisTV**, organizado bajo una arquitectura de **Monorepo**. Esta estructura separa la lógica de negocio central (Core) de las implementaciones visuales para cada factor de forma y dispositivo, permitiendo una máxima reutilización de código y mantenimiento modular.
 
-## 🏗️ Arquitectura del Proyecto
+---
 
-El proyecto está dividido en los siguientes módulos:
+## 🏗️ Arquitectura del Ecosistema
 
-*   **`Core/`**: El cerebro del sistema. Contiene los modelos de datos, servicios de API (Supabase, Dio), persistencia local (Hive) y lógica de negocio compartida. Está diseñado como un paquete local independiente.
-*   **`Web_Desktop/`**: Implementación optimizada para navegadores web y aplicaciones de escritorio (Windows/macOS/Linux).
-*   **`Movil/`**: Aplicación para dispositivos móviles (Android e iOS).
-*   **`TV/`**: Versión específica optimizada para Android TV.
+El proyecto está dividido en los siguientes módulos y directorios principales:
 
-## 📁 Estructura de Carpetas
+*   **`Core/`**: El cerebro del sistema. Contiene `auris_core` con modelos de datos, servicios de API (Supabase, Dio), persistencia local (Hive CE) y lógica compartida.
+*   **`Movil/`**: Aplicación Flutter optimizada para smartphones y tablets (Android / iOS). Incluye soporte para **motor de reproducción dual** (`media_kit` / MPV y `ExoPlayer` / Media3), casting, perfiles de usuario, deportes y actualizador in-app.
+*   **`TV/`**: Versión específica optimizada para Android TV / Google TV, diseñada para navegación por control remoto (D-Pad).
+*   **`Web_Desktop/`**: Implementación optimizada para navegadores web y aplicaciones de escritorio (Windows / macOS / Linux).
+*   **`AurisSDK/`**: Utilidades y SDK compartido para la integración de plataformas.
+*   **`Document/` & `docs/`**: Documentación técnica del proyecto.
+
+---
+
+## 📁 Estructura General del Monorepo
 
 ```text
-/
+E:/AurisTV_plataformas/
 ├── Core/
 │   └── packages/
-│       ├── auris_core/            # Lógica central del sistema
-│       └── youtube_player_web/    # Overrides específicos para web
-├── Web_Desktop/                   # Proyecto Flutter (Web & Win)
-├── Movil/                         # Proyecto Flutter (Android & iOS)
-├── TV/                            # Proyecto Flutter (Android TV)
-└── README.md                      # Esta guía
+│       └── auris_core/            # Lógica central del sistema
+├── Movil/                         # App Flutter Móvil (Android/iOS) - Motor Dual (MediaKit/ExoPlayer)
+├── TV/                            # App Flutter para Android TV
+├── Web_Desktop/                   # App Flutter para Web y Desktop
+├── AurisSDK/                      # SDK y utilidades de integración
+├── Document/                      # Documentación y guías
+└── README.md                      # Esta guía general
 ```
+
+---
+
+## ⚙️ Destacados Recientes (Módulo Móvil)
+
+- **Motor de Reproducción Dual:** Configuración sencilla en [Movil/lib/core/config/player_config.dart](file:///E:/AurisTV_plataformas/Movil/lib/core/config/player_config.dart) para alternar entre **ExoPlayer (Media3)** y **MediaKit (MPV)** mediante la constante `kSelectedPlayerEngine`.
+- **Casting y Control Remoto:** Integración completa con Chromecast y control remoto virtual D-Pad.
+- **Gestión de Perfiles y Avatares:** Catálogo dinámico de avatares y perfiles personalizados.
+
+---
 
 ## 🚀 Guía de Desarrollo
 
@@ -31,18 +48,21 @@ El proyecto está dividido en los siguientes módulos:
 *   Flutter SDK (v3.3.0 o superior)
 *   Dart SDK (v3.3.0 o superior)
 
-### Inicialización
-Al ser un monorepo, cada módulo debe resolver sus dependencias. Puedes entrar a cada carpeta y ejecutar:
+### Inicialización y Dependencias
+Para cada submódulo (`Movil`, `TV`, `Web_Desktop`), asegúrate de resolver las dependencias locales y remotas:
 
 ```bash
+cd Movil
 flutter pub get
 ```
 
-### Ejecutar la Versión Web
+### Ejecutar la Versión Móvil
 ```bash
-cd Web_Desktop
-flutter run -d chrome
+cd Movil
+flutter run -d <device-id>
 ```
+
+---
 
 ## 🌐 Despliegue (Cloudflare Pages)
 
@@ -54,4 +74,8 @@ Este repositorio está configurado para desplegarse automáticamente en **Cloudf
 - **Build output directory:** `/Web_Desktop/build/web`
 
 ---
-© 2026 AurisTV - Multimedia Personal.
+© 2026 AurisTV - Multimedia Personal
+
+
+---
+
