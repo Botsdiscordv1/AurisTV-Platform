@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:collection/collection.dart';
@@ -7,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:auris_core/auris_core.dart';
 import '../../../core/utils/pip_service.dart';
 import '../../cast/presentation/widgets/cast_picker_sheet.dart';
+import '../../player/exo/playback_handoff.dart';
 import 'widgets/mobile_embedded_player.dart';
 
 String _formatEpTitle(int epNumber, String? rawTitle) {
@@ -127,7 +129,14 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   void _navigateToFullscreen() {
     final active = ref.read(activePlayerProvider);
-    final int currentPosMs = active.player?.state.position.inMilliseconds ?? 0;
+    // El watch ya tiene el stream resuelto y sonando: se manda tal cual para
+    // que `/player` no vuelva a extraer ni muestre spinner. La posición real
+    // la reporta el motor cedido (en exo el `Player` de media_kit no existe).
+    final int handoffPosMs = PlaybackHandoff.position.inMilliseconds;
+    final int currentPosMs =
+        handoffPosMs > 0 ? handoffPosMs : (active.player?.state.position.inMilliseconds ?? 0);
+    final String resolvedStream = PlaybackHandoff.streamUrl;
+    final Map<String, String> resolvedHeaders = PlaybackHandoff.headers;
 
     final queryParams = <String, String>{
       if (widget.sourceUrl.isNotEmpty) 'url': widget.sourceUrl,
@@ -146,6 +155,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       if (widget.video720 != null && widget.video720!.isNotEmpty) 'video720': widget.video720!,
       if (widget.video1080 != null && widget.video1080!.isNotEmpty) 'video1080': widget.video1080!,
       'startPosition': currentPosMs.toString(),
+      // Stream ya resuelto por el watch (cero re-extracción en `/player`).
+      if (resolvedStream.isNotEmpty && resolvedStream != widget.sourceUrl)
+        'stream': resolvedStream,
+      if (resolvedStream.isNotEmpty && resolvedStream != widget.sourceUrl && resolvedHeaders.isNotEmpty)
+        'streamHeaders': jsonEncode(resolvedHeaders),
     };
 
     final uri = Uri(

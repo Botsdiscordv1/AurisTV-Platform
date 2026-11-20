@@ -28,6 +28,10 @@ import '../../../core/utils/screen_brightness.dart';
 import '../../../core/utils/web_utils.dart';
 
 import 'mobile_video_surface.dart';
+import 'package:auris_core/presentation/watch/widgets/ambient_glow.dart';
+import '../exo/auris_exo_player.dart' as mobile_exo;
+import '../exo/exo_video_surface.dart';
+import '../exo/playback_handoff.dart';
 import '../../remote_control/presentation/providers/remote_control_provider.dart';
 import '../data/audio_handler.dart';
 import '../../remote_control/data/models/remote_device.dart';
@@ -106,6 +110,11 @@ class PlayerScreen extends ConsumerStatefulWidget {
   /// `Media(url, httpHeaders:)`.
   final Map<String, String>? initialHeaders;
 
+  /// Stream ya resuelto por el watch embebido al expandir a pantalla completa.
+  /// Con esto el player no vuelve a extraer la fuente: arranca directamente.
+  final String? initialStreamUrl;
+  final Map<String, String>? initialStreamHeaders;
+
   /// Target de cast elegido en la ficha de contenido (antes de abrir el
   /// player). Al resolverse el stream, el player dispara el mismo
   /// `_beginAurisCast` del botón de cast con url + headers reales.
@@ -135,6 +144,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
     this.skipResume = false,
     this.isLive = false,
     this.initialHeaders,
+    this.initialStreamUrl,
+    this.initialStreamHeaders,
     this.castTargetId,
   });
 
@@ -147,6 +158,16 @@ enum PlayerOverlay { none, language, server, quality, episodes, cast, settings, 
 class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBindingObserver {
   bool get _isMovie => widget.category == 'movie' || widget.category == 'movie_anime' || widget.kind == 'movie_anime' || widget.episode == 'Trailer';
   Player? _player;
+
+  /// Motor nativo Media3 (PLAYER_ENGINE=exo). Cuando esta activo es el unico
+  /// que reproduce: `_player` (media_kit) queda en null y toda la UI lee y
+  /// escribe a traves de los getters/metodos `_engine*`.
+  mobile_exo.AurisExoPlayer? _exoPlayer;
+
+  /// El motor llegó cedido por el watch: al salir se devuelve en vez de
+  /// liberarlo, así volver atrás sigue reproduciendo sin cortes.
+  bool _adoptedExoEngine = false;
+  String _adoptedStreamUrl = '';
   VideoController? _controller;
   int _selectedTrackIndex = 0;
 
@@ -393,7 +414,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     _hasResetPosition = false; // Bloqueamos historial
     
     // Capturamos la última posición buena o la de reanudación
-    final currentPos = _player?.state.position.inMilliseconds ?? 0;
+    final currentPos = _enginePosition.inMilliseconds;
     if (currentPos > 3000) _resumePosition = currentPos;
     
     Future.delayed(const Duration(milliseconds: 300), () {
@@ -422,7 +443,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         (previous, next) {
           if (next != null && previous == null) {
             // Empezamos a transmitir: Parar local para ahorrar recursos y evitar eco
-            _player?.pause();
+            _enginePause();
             _userHasPaused = true;
             debugPrint('[AurisRemote] Local playback paused. Entering remote mode.');
           }
@@ -439,15 +460,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     switch (action) {
       case RemoteAction.play:
-        _player?.play();
+        _enginePlay();
         break;
       case RemoteAction.pause:
-        _player?.pause();
+        _enginePause();
         break;
       case RemoteAction.seek:
         final pos = command['position_ms'];
         if (pos != null) {
-          _player?.seek(Duration(milliseconds: pos));
+          _engineSeek(Duration(milliseconds: pos));
         }
         break;
       case RemoteAction.setVolume:
@@ -485,8 +506,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         _skipForward();
         break;
       case RemoteAction.dpadCenter:
-        if (_player != null) {
-          if (_player!.state.playing) _player!.pause(); else _player!.play();
+        if (_engineAlive) {
+          if (_enginePlaying) _enginePause(); else _enginePlay();
         }
         break;
       case RemoteAction.back:
@@ -513,7 +534,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   }
 
   void _reportStatusToRemote() {
-    if (_player == null || !mounted) return;
+    if (!_engineAlive || !mounted) return;
     
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastRemoteUpdateMs < 3000) return;
@@ -529,9 +550,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       logoUrl: widget.logoUrl,
       category: widget.category,
       year: null, 
-      positionMs: _player!.state.position.inMilliseconds,
-      durationMs: _player!.state.duration.inMilliseconds,
-      isPlaying: _player!.state.playing,
+      positionMs: _enginePosition.inMilliseconds,
+      durationMs: _engineDuration.inMilliseconds,
+      isPlaying: _enginePlaying,
       volume: _volume,
       availableTracks: _allTracks.map((t) => {
         'label': t.label,
@@ -612,7 +633,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         ? _currentStreamHeaders
         : const <String, String>{};
     final canCast = url.isNotEmpty &&
-        _player != null &&
+        _engineAlive &&
         !_isCurrentTrackEmbed(_allTracks) &&
         _currentSource != 'YouTube';
 
@@ -631,13 +652,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       return;
     }
 
-    final wasPlaying = _player!.state.playing;
+    final wasPlaying = _enginePlaying;
     _castWasPlaying = wasPlaying;
     // El player local queda en pausas mientras castea (como el modo remoto).
     _userHasPaused = true;
-    await _player!.pause();
+    await _enginePause();
 
-    final startMs = _player!.state.position.inMilliseconds;
+    final startMs = _enginePosition.inMilliseconds;
     final subtitle = _episodeLabel();
     final artwork = widget.bannerUrl ?? widget.posterUrl;
 
@@ -680,20 +701,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       _updateHistory(positionMs: resume, durationMs: duration, force: true);
     }
 
-    final player = _player;
-    if (player != null) {
+    if (_engineAlive) {
       setState(() {
         _resumePosition = resume;
         _userHasPaused = !_castWasPlaying;
       });
       if (resume > 3000) {
-        player.seek(Duration(milliseconds: resume)).then((_) {
+        _engineSeek(Duration(milliseconds: resume)).then((_) {
           if (_castWasPlaying && mounted && !_isDisposed) {
-            player.play();
+            _enginePlay();
           }
         });
       } else if (_castWasPlaying) {
-        player.play();
+        _enginePlay();
       }
     } else {
       setState(() {
@@ -709,6 +729,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     if (_player != null) {
       audioHandler.attach(
         _player!,
+        title: widget.metadataTitle ?? widget.title ?? 'AurisTV',
+        artist: widget.category,
+        artUri: (widget.bannerUrl != null && widget.bannerUrl!.isNotEmpty)
+            ? widget.bannerUrl
+            : widget.posterUrl,
+      );
+    } else if (_exoPlayer != null) {
+      audioHandler.attachExo(
+        _exoPlayer!,
         title: widget.metadataTitle ?? widget.title ?? 'AurisTV',
         artist: widget.category,
         artUri: (widget.bannerUrl != null && widget.bannerUrl!.isNotEmpty)
@@ -809,7 +838,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // caemos a la fuente si el stream resuelto quedó vacío.
     final url = _currentStreamUrl.isNotEmpty ? _currentStreamUrl : _currentSourceUrl;
     final canCast = url.isNotEmpty &&
-        _player != null &&
+        _engineAlive &&
         !_isCurrentTrackEmbed(_allTracks) &&
         _currentSource != 'YouTube';
 
@@ -825,8 +854,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       return;
     }
 
-    final posMs = _player!.state.position.inMilliseconds;
-    final wasPlaying = _player!.state.playing;
+    final posMs = _enginePosition.inMilliseconds;
+    final wasPlaying = _enginePlaying;
 
     ref.read(remoteControlProvider.notifier).setActiveTarget(device.id);
     _sendRemoteAction(device, RemoteAction.openMedia, {
@@ -885,7 +914,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
           : widget.posterUrl,
       playing: _aurisWasPlaying,
       position: Duration(milliseconds: posMs),
-      duration: _player!.state.duration,
+      duration: _engineDuration,
       onPlay: () async => _sendRemoteAction(device, RemoteAction.play),
       onPause: () async => _sendRemoteAction(device, RemoteAction.pause),
       onSeek: (pos) async => _sendRemoteAction(
@@ -911,7 +940,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       if (t == null || t.positionMs < 1000) return;
       _updateHistory(positionMs: t.positionMs, durationMs: t.durationMs);
     });
-    await _player!.pause();
+    await _enginePause();
   }
 
   /// Handback: el cast a la TV terminó (desvinculación/stop del receptor) →
@@ -943,20 +972,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         : _resumePosition;
     final duration = (target != null && target.durationMs > 0)
         ? target.durationMs
-        : _player?.state.duration.inMilliseconds ?? 0;
+        : _engineDuration.inMilliseconds;
 
     if (resume > 3000) {
       _updateHistory(positionMs: resume, durationMs: duration, force: true);
     }
 
-    final player = _player;
-    if (player != null) {
+    if (_engineAlive) {
       setState(() => _userHasPaused = !_aurisWasPlaying);
-      final resumeFuture =
-          resume > 3000 ? player.seek(Duration(milliseconds: resume)) : Future.value();
+      final resumeFuture = resume > 3000
+          ? _engineSeek(Duration(milliseconds: resume))
+          : Future<void>.value();
       resumeFuture.then((_) {
         if (_aurisWasPlaying && mounted && !_isDisposed) {
-          player.play();
+          _enginePlay();
         }
       });
     }
@@ -991,11 +1020,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     if (kIsWeb) {
       if (_volume <= 1.0) {
         // Modo Estándar: Usar volumen nativo y ganancia neutra
-        _player?.setVolume(_volume * 100);
+        _engineSetVolume(_volume * 100);
         WebUtils.applyAudioBoost(1.0);
       } else {
         // Modo Boost: Volumen nativo al máximo y usar GainNode para el extra
-        _player?.setVolume(100.0);
+        _engineSetVolume(100.0);
         WebUtils.applyAudioBoost(_volume);
       }
       return;
@@ -1004,10 +1033,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     if (_volume <= 1.0) {
       final double safeVol = double.parse(_volume.toStringAsFixed(2));
       VolumeController().setVolume(safeVol);
-      _player?.setVolume(100.0);
+      _engineSetVolume(100.0);
     } else {
       VolumeController().setVolume(1.0);
-      _player?.setVolume(_volume * 100);
+      _engineSetVolume(_volume * 100);
     }
   }
 
@@ -1291,7 +1320,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     final activePlayer = ref.read(activePlayerProvider);
     final bool isSameEpisode = activePlayer.currentItem?.id == widget.contentId && activePlayer.episode == widget.episode;
-    final bool isResumingSession = activePlayer.player != null && activePlayer.uiState != PlayerUIState.none && (isSameEpisode || activePlayer.url == widget.sourceUrl);
+
+    // Cambio desde el watch embebido: llega el stream ya resuelto y, con
+    // ExoPlayer, el motor que está sonando. Adoptarlo evita re-extraer la
+    // fuente, reabrir el stream y mostrar el spinner de "Conectando...".
+    final bool hasRouteStream = widget.initialStreamUrl?.isNotEmpty == true;
+    final String handoffStream = widget.initialStreamUrl ?? '';
+    // Solo se adopta si la cesión corresponde a ESTE stream (una cesión vieja
+    // de otro episodio no debe reutilizarse).
+    final bool handoffMatches = hasRouteStream &&
+        (PlaybackHandoff.streamUrl.isEmpty ||
+            PlaybackHandoff.streamUrl == handoffStream);
+    final mobile_exo.AurisExoPlayer? adoptedEngine =
+        (_useExoEngine && handoffMatches) ? PlaybackHandoff.engine : null;
+    final Map<String, String> handoffHeaders = handoffMatches
+        ? (widget.initialStreamHeaders ?? PlaybackHandoff.headers)
+        : const <String, String>{};
+    PlaybackHandoff.clear();
+
+    final bool isResumingSession = activePlayer.uiState != PlayerUIState.none &&
+        ((activePlayer.player != null && (isSameEpisode || activePlayer.url == widget.sourceUrl)) ||
+            adoptedEngine != null ||
+            (handoffMatches && activePlayer.player != null && activePlayer.url == handoffStream));
     final currentSources = ref.read(activeContentSourcesProvider);
 
     // Senior Fix: uiState full sincrónico para que primer build ya sea isFull y dispare extract
@@ -1398,7 +1448,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         _indicatorTimer = Timer(const Duration(seconds: 2), () {
           if (mounted) setState(() => _showVolumeIndicator = false);
         });
-        _player?.setVolume(100.0);
+        _engineSetVolume(100.0);
       }
     });
     
@@ -1429,6 +1479,36 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       _isLoading = false;
       _player = activePlayer.player;
       _controller = activePlayer.controller;
+
+      // Motor cedido por el watch: se enganchan sus streams y la notificación
+      // y el vídeo sigue pintando en la superficie nueva sin reabrir nada.
+      if (adoptedEngine != null) {
+        _exoPlayer = adoptedEngine;
+        _adoptedExoEngine = true;
+        _adoptedStreamUrl = handoffStream;
+        PlaybackHandoff.adoptedByFullscreen = true;
+        _setupExoListeners();
+        audioHandler.attachExo(
+          adoptedEngine,
+          title: widget.metadataTitle ?? widget.title ?? 'AurisTV',
+          artist: widget.category,
+          artUri: (widget.bannerUrl != null && widget.bannerUrl!.isNotEmpty)
+              ? widget.bannerUrl
+              : widget.posterUrl,
+        );
+      }
+      if (handoffStream.isNotEmpty) {
+        _currentStreamUrl = handoffStream;
+        _currentStreamHeaders = handoffHeaders;
+        _lastVideoUrl = handoffStream;
+        _lastVideoHeaders = handoffHeaders;
+      }
+      if (widget.startPosition != null && widget.startPosition! > 0) {
+        _resumePosition = widget.startPosition!;
+      }
+      // Nada que cargar: el frame ya está en pantalla.
+      _hasResetPosition = true;
+      _holdingFirstFrame = false;
       if (_useNativeMobileSurface) {
         // Al volver de mini/PiP la superficie anterior se destruyó; la nueva
         // debe montarse ya para que su callback reenganche el wid.
@@ -1554,8 +1634,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       // player no está reproduciendo y no fue pausa manual del usuario, retomamos
       // la reproducción. Sin esto, tras apagar/encender la pantalla el player queda
       // en negro con overlay de loading hasta que el video responde.
-      if (_player != null && !_userHasPaused && !_isAutoplayResume) {
-        _player!.play();
+      if (_engineAlive && !_userHasPaused && !_isAutoplayResume) {
+        _enginePlay();
       }
     }
   }
@@ -1564,9 +1644,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     if (index >= _allTracks.length) return;
 
     // Senior Hybrid Fix: Obtener posición actual según el motor activo
-    final int currentPosMs = (_player?.state.position.inMilliseconds ?? 0);
+    final int currentPosMs = _enginePosition.inMilliseconds;
 
-    final int durationMs = (_player?.state.duration.inMilliseconds ?? 0);
+    final int durationMs = _engineDuration.inMilliseconds;
 
     // Senior Surface Fix: NO llamamos player.stop() antes del reinit. stop()
     // destruye el contexto de video (vo/EGL) y, al recrear el player, el wid
@@ -1622,9 +1702,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     }
 
     // Senior Hybrid Fix: Obtener posición actual según el motor activo
-    final int currentPosMs = (_player?.state.position.inMilliseconds ?? 0);
+    final int currentPosMs = _enginePosition.inMilliseconds;
 
-    final int durationMs = (_player?.state.duration.inMilliseconds ?? 0);
+    final int durationMs = _engineDuration.inMilliseconds;
 
     final qualityLower = newSource.quality.toLowerCase();
     final epNum = _activeEpisode != null ? int.tryParse(_activeEpisode!) ?? 1 : 1;
@@ -1639,7 +1719,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         wid: _mobileWid,
       ));
     }
-    _player?.stop();
+    _engineStop();
     _controller = null;
     _mobileViewId = null;
     _mobileWid = null;
@@ -2274,7 +2354,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                     });
                     if (mins > 0) {
                       _sleepTimer = Timer(Duration(minutes: mins), () {
-                        _player?.pause();
+                        _enginePause();
                         setState(() => _sleepTimerMinutes = 0);
                       });
                     }
@@ -2319,8 +2399,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     setState(() {
       _selectedQuality = quality;
-      if (_player != null) {
-        _resumePosition = _player!.state.position.inMilliseconds;
+      if (_engineAlive) {
+        _resumePosition = _enginePosition.inMilliseconds;
       }
     });
 
@@ -2501,7 +2581,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     // Senior Autoplay Fix: Parar el player actual INMEDIATAMENTE para
     // que no se siga escuchando el episodio anterior durante la carga del nuevo.
-    _player?.stop();
+    _engineStop();
     if (_webViewController != null) {
       _webViewController = null;
     }
@@ -3043,7 +3123,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     // Senior Autoplay Fix: Parar el player actual INMEDIATAMENTE para
     // que no se siga escuchando el episodio anterior durante la carga del nuevo.
-    _player?.stop();
+    _engineStop();
     if (_webViewController != null) {
       _webViewController = null;
     }
@@ -3288,7 +3368,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   void _handleResumeAction() {
     _autoplayTimer?.cancel();
     final player = _player;
-    final int startPos = player?.state.position.inMilliseconds ?? 0;
+    final int startPos = _enginePosition.inMilliseconds;
     setState(() {
       _autoplayCountdown = -1;
       _isAutoplayResume = false;
@@ -3305,14 +3385,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       }
     });
 
-    if (player == null) return;
-    if (kIsWeb || player.state.position.inMilliseconds < 3000) {
-      player.seek(Duration(milliseconds: _resumePosition));
+    if (!_engineAlive) return;
+    if (kIsWeb || _enginePosition.inMilliseconds < 3000) {
+      unawaited(_engineSeek(Duration(milliseconds: _resumePosition)));
     }
     _userHasPaused = false;
-    player.play();
+    unawaited(_enginePlay());
 
-    if (_useNativeMobileSurface) {
+    if (_useNativeMobileSurface && player != null) {
       unawaited(_gateResumePlayback(player, _resumeSeekGen, startPos));
     }
 
@@ -3321,7 +3401,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     _updateHistory(
       positionMs: _resumePosition,
-      durationMs: (player.state.duration.inMilliseconds),
+      durationMs: _engineDuration.inMilliseconds,
       force: true,
     );
   }
@@ -3352,9 +3432,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     });
     if (!_isOpEd) _historyNotifier?.deleteProgress(widget.contentId, widget.season, _activeEpisode);
 
-    if (player == null) return;
+    if (!_engineAlive) return;
     _userHasPaused = false;
-    unawaited(_restartFromZero(player, gen));
+    if (player != null) {
+      unawaited(_restartFromZero(player, gen));
+    } else {
+      // Motor nativo: reiniciar no necesita el verificador de mpv.
+      unawaited(_engineSeek(Duration.zero).then((_) => _enginePlay()));
+    }
     _startHideTimer();
   }
 
@@ -3430,12 +3515,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       if (_isLocked) return KeyEventResult.ignored;
       
       if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
-        final wasPlaying = _player?.state.playing ?? false;
+        final wasPlaying = _enginePlaying;
         if (wasPlaying) {
           _userHasPaused = true;
-          _player?.pause();
-          final ms = _player?.state.position.inMilliseconds ?? 0;
-          final duration = _player?.state.duration.inMilliseconds ?? 0;
+          _enginePause();
+          final ms = _enginePosition.inMilliseconds;
+          final duration = _engineDuration.inMilliseconds;
           if (ms > 3000 && duration > 0) {
             _updateHistory(
               positionMs: ms,
@@ -3445,7 +3530,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
           }
         } else {
           _userHasPaused = false;
-          _player?.play();
+          _enginePlay();
         }
         _toggleControls();
         return KeyEventResult.handled;
@@ -3546,7 +3631,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     
     final current = isRapidFire 
         ? Duration(milliseconds: _lastFrameMs) 
-        : (_player?.state.position ?? Duration.zero);
+        : (_enginePosition);
         
     final target = current + const Duration(seconds: 10);
     _isStabilizing = true;
@@ -3554,7 +3639,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     _lastFrameMs = target.inMilliseconds;
     _lastStablePositionMs = target.inMilliseconds;
     
-    _player?.seek(target);
+    _engineSeek(target);
 
     // Activamos Visual Feedback con acumulación
     setState(() {
@@ -3574,7 +3659,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     
     _updateHistory(
       positionMs: _lastFrameMs,
-      durationMs: _player?.state.duration.inMilliseconds ?? 0,
+      durationMs: _engineDuration.inMilliseconds,
       force: false,
     );
   }
@@ -3587,7 +3672,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                              
     final current = isRapidFire 
         ? Duration(milliseconds: _lastFrameMs) 
-        : (_player?.state.position ?? Duration.zero);
+        : (_enginePosition);
         
     final target = current - const Duration(seconds: 10);
     _isStabilizing = true;
@@ -3596,7 +3681,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     _lastFrameMs = finalTarget.inMilliseconds;
     _lastStablePositionMs = finalTarget.inMilliseconds;
     
-    _player?.seek(finalTarget);
+    _engineSeek(finalTarget);
 
     // Activamos Visual Feedback con acumulación
     setState(() {
@@ -3616,27 +3701,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     _updateHistory(
       positionMs: _lastFrameMs,
-      durationMs: _player?.state.duration.inMilliseconds ?? 0,
+      durationMs: _engineDuration.inMilliseconds,
       force: false,
     );
   }
 
   void _skipOpEd() {
-    final current = _player?.state.position ?? Duration.zero;
+    final current = _enginePosition;
     final target = current + const Duration(seconds: 85);
     _isStabilizing = true;
     _lastManualSeekTime = DateTime.now();
     _lastFrameMs = target.inMilliseconds;
     _lastStablePositionMs = target.inMilliseconds;
     
-    _player?.seek(target);
+    _engineSeek(target);
     
     _startHideTimer();
     _startStabilizationTimer();
 
     _updateHistory(
       positionMs: target.inMilliseconds,
-      durationMs: _player?.state.duration.inMilliseconds ?? 0,
+      durationMs: _engineDuration.inMilliseconds,
       force: true,
     );
   }
@@ -3955,6 +4040,509 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     );
   }
 
+  // ==================================================================
+  // Puente de motor (media_kit <-> ExoPlayer)
+  // ==================================================================
+  // Controles, gestos y overlays hablan siempre por aqui: con
+  // PLAYER_ENGINE=exo el unico motor que reproduce es el nativo y `_player`
+  // (media_kit) ni siquiera existe.
+
+  bool get _useExoEngine => mobile_exo.ExoPlayerConfig.useExoPlayer;
+
+  bool get _engineAlive =>
+      _useExoEngine ? _exoPlayer != null : _player != null;
+
+  /// Motores que pintan el video fuera del arbol de Flutter (SurfaceView de
+  /// media_kit y ExoPlayer). En ellos `playing` o `buffering == false` no
+  /// garantizan que el primer frame este en pantalla, asi que el overlay de
+  /// carga se retira solo cuando la posicion real avanza.
+  bool get _engineWaitsForFirstFrame =>
+      _useExoEngine || _useNativeMobileSurface;
+
+  Duration get _enginePosition => _useExoEngine
+      ? (_exoPlayer?.state.position ?? Duration.zero)
+      : (_player?.state.position ?? Duration.zero);
+
+  Duration get _engineDuration => _useExoEngine
+      ? (_exoPlayer?.state.duration ?? Duration.zero)
+      : (_player?.state.duration ?? Duration.zero);
+
+  Duration get _engineBuffer => _useExoEngine
+      ? (_exoPlayer?.state.buffer ?? Duration.zero)
+      : (_player?.state.buffer ?? Duration.zero);
+
+  bool get _enginePlaying => _useExoEngine
+      ? (_exoPlayer?.state.playing ?? false)
+      : (_player?.state.playing ?? false);
+
+  bool get _engineBuffering => _useExoEngine
+      ? (_exoPlayer?.state.buffering ?? false)
+      : (_player?.state.buffering ?? false);
+
+  Future<void> _enginePlay() async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.play();
+    } else {
+      await _player?.play();
+    }
+  }
+
+  Future<void> _enginePause() async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.pause();
+    } else {
+      await _player?.pause();
+    }
+  }
+
+  Future<void> _engineSeek(Duration position) async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.seek(position);
+    } else {
+      await _player?.seek(position);
+    }
+  }
+
+  Future<void> _engineSetRate(double rate) async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.setRate(rate);
+    } else {
+      await _player?.setRate(rate);
+    }
+  }
+
+  /// media_kit usa porcentaje (0..100); el motor nativo 0..1.
+  Future<void> _engineSetVolume(double volume) async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.setVolume(volume / 100.0);
+    } else {
+      await _player?.setVolume(volume);
+    }
+  }
+
+  Future<void> _engineStop() async {
+    if (!_engineAlive) return;
+    if (_useExoEngine) {
+      await _exoPlayer?.stop();
+    } else {
+      await _player?.stop();
+    }
+  }
+
+  Stream<bool> get _enginePlayingStream => _useExoEngine
+      ? (_exoPlayer?.streams.playing.stream ?? const Stream<bool>.empty())
+      : (_player?.stream.playing ?? const Stream<bool>.empty());
+
+  Stream<Duration> get _enginePositionStream => _useExoEngine
+      ? (_exoPlayer?.streams.position.stream ?? const Stream<Duration>.empty())
+      : (_player?.stream.position ?? const Stream<Duration>.empty());
+
+  Stream<Duration> get _engineBufferStream => _useExoEngine
+      ? (_exoPlayer?.streams.buffer.stream ?? const Stream<Duration>.empty())
+      : (_player?.stream.buffer ?? const Stream<Duration>.empty());
+
+  /// Debounce de buffering con la misma config remota que media_kit.
+  int get _engineBufferingDebounceMs {
+    final PlaybackConfig? cfg = ref.read(playbackConfigProvider).valueOrNull;
+    return cfg?.bufferingDebounceMs ??
+        PlaybackConfig.defaults.bufferingDebounceMs;
+  }
+
+  // ---- Listeners compartidos por los dos motores ---------------------
+
+  void _onEnginePlaying(bool playing) {
+    if (!mounted) return;
+    // Wake lock: se mantiene encendida solo mientras hay reproduccion.
+    if (!playing) {
+      _releaseWakeLock();
+      return;
+    }
+    _acquireWakeLock();
+    setState(() {
+      _playbackError = null;
+      // FIX Episodio: con motor que pinta fuera de Flutter (SurfaceView o
+      // ExoPlayer) NO limpiamos `_isLoading` aquí. El evento `playing` puede
+      // dispararse cuando el audio arranca, antes de que el primer frame del
+      // video nuevo llegue a la pantalla. Si lo limpiamos, el overlay de
+      // "Cargando..." se retira y queda visible el frame congelado de la
+      // sesión anterior (audio del nuevo episodio, video congelado). El
+      // `_posSubscription` es quien retira `_isLoading` cuando la posición
+      // real avanza (primer frame presentado).
+      if (!_engineWaitsForFirstFrame) _isLoading = false;
+      _webNeedsInteraction = false;
+      _extractRefreshCount = 0;
+    });
+    _applyVolume();
+  }
+
+  void _onEngineError(String message) {
+    if (!mounted) return;
+    
+    final String errorMsg = message.toString();
+
+    // Senior Web Fix: Detectar bloqueo de autoplay por falta de interacción del usuario
+    if (kIsWeb && errorMsg.contains('interact')) {
+      debugPrint('[player web] Autoplay bloqueado. Requiere interacción del usuario.');
+      setState(() {
+        _webNeedsInteraction = true;
+        _isLoading = false;
+      });
+      return;
+    }
+
+    if (errorMsg.contains('DEMUXER_ERROR') || errorMsg.contains('COULD_NOT_PARSE')) {
+      // La URL firmada murió (tokens vimeos rotan por extract). Re-extraer
+      // con backoff en vez de reintentar la misma URL en loop (eso generaba
+      // la tormenta de 403s en el server). Trailers/YouTube no expiran:
+      // esos sí reintentan la misma URL como antes.
+      if (!_isTrailer && _extractRefreshCount < _kMaxExtractRefresh) {
+        _extractRefreshCount++;
+        PlaybackTelemetry.instance.markError('AURI1002');
+        final wait = Duration(seconds: _extractRefreshCount == 1 ? 2 : 5);
+        debugPrint('[player recovery] URL expirada? Refresh extract #$_extractRefreshCount en ${wait.inSeconds}s...');
+        Future.delayed(wait, () {
+          if (!mounted) return;
+          // Invalidar SOLO esta instancia (no toda la familia): invalidar la
+          // familia reconstruía Consumers defunctos de otras pantallas
+          // (prefetch) → crash markNeedsBuild. Lee estado actual por si el
+          // usuario cambió de servidor en la espera.
+          try {
+            ref.invalidate(extractProvider(ExtractParams(
+              url: _currentSourceUrl,
+              source: _currentSource,
+              category: widget.category,
+            )));
+          } catch (_) {
+            ref.invalidate(extractProvider);
+  ref.invalidate(extractStreamProvider);
+          }
+          setState(() {
+            _hasInitialized = false;
+            _isLoading = true;
+            _playbackError = null;
+            _extractTracks = [];
+          });
+        });
+      } else {
+        debugPrint('[player recovery] Sin más refreshes (intentos agotados o trailer). Reintentando misma URL...');
+        _retryPlayback();
+      }
+      return;
+    }
+
+    if (kIsWeb && message.contains('interrupted')) {
+      debugPrint('[player] Ignorando error de interrupción normal en Web');
+      return;
+    }
+
+    // Ignorar errores no fatales de comandos MPV (ej. seek antes de que el demuxer esté listo)
+    if (errorMsg.contains('_command(seek') ||
+        errorMsg.contains('seek') ||
+        errorMsg.contains('command event')) {
+      debugPrint('[player] Ignorando error no fatal de comando MPV: $errorMsg');
+      return;
+    }
+
+    debugPrint('[player] error: $message');
+    final errInfo = describePlaybackError(message);
+    PlaybackTelemetry.instance.markError(errInfo.code);
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      if (_enginePlaying) return;
+      setState(() {
+        _isLoading = false;
+        _playbackError = errInfo.display;
+      });
+    });
+  
+  }
+
+  void _onEnginePosition(Duration pos) {
+    if (!mounted) return;
+    _reportStatusToRemote(); // Reportar a Auris Remote
+    final ms = pos.inMilliseconds;
+    if (ms > 0) PlaybackTelemetry.instance.markFirstFrame();
+    final duration = _engineDuration.inMilliseconds;
+
+    // Senior UI Fix: Sincronizar la desaparición del cargando con el inicio real de audio/video.
+    if (mounted && _enginePlaying && ms > 0) {
+      final bool posIsReady = _resumePosition > 3000
+          ? ((ms - _resumePosition).abs() < 5000 || ms >= _resumePosition)
+          : ms > 100;
+      if (posIsReady) {
+        _hasResetPosition = true;
+        if (_isLoading || _holdingFirstFrame || !_nativeSurfaceReady) {
+          setState(() {
+            _isLoading = false;
+            _holdingFirstFrame = false;
+            _nativeSurfaceReady = true;
+          });
+        }
+      }
+    }
+
+    if (!_hasResetPosition) {
+      if (_resumePosition > 3000) {
+        if ((ms - _resumePosition).abs() < 5000) _hasResetPosition = true;
+        return;
+      } else {
+        _hasResetPosition = true; 
+        return;
+      }
+    }
+
+    // Senior Resume Fix: Solo nativo. Si tras confirmar la reanudación la
+    // posición cae a ~0 (demuxer reiniciado por error de codec av1/buffering),
+    // re-aplicamos el seek al punto de reanudación. Limitado a pocos intentos
+    // y se ignora si el usuario buscó manualmente o pausó.
+    if (!kIsWeb &&
+        _resumePosition > 3000 &&
+        _resumeGuardRetries < 3 &&
+        _resumeGuardUntil != null &&
+        DateTime.now().isBefore(_resumeGuardUntil!) &&
+        ms < 1000 &&
+        !_userHasPaused &&
+        (_lastManualSeekTime == null ||
+            DateTime.now().difference(_lastManualSeekTime!) > const Duration(seconds: 5))) {
+      _resumeGuardRetries++;
+      debugPrint('[player] Resume guard: posición cayó a $ms tras confirmar $_resumePosition. Re-seeking.');
+      _lastStablePositionMs = _resumePosition;
+      _lastFrameMs = _resumePosition;
+      _engineSeek(Duration(milliseconds: _resumePosition));
+      _isStabilizing = true;
+      _startStabilizationTimer();
+      return;
+    }
+
+    final bool isTrustworthy = !_isStabilizing && _enginePlaying && !_engineBuffering;
+
+    if (isTrustworthy) {
+      final int timeDiff = (ms - _lastStablePositionMs).abs();
+      if (timeDiff > 600000 && _lastStablePositionMs > 0) {
+        debugPrint('[PlaybackHistory] BLOQUEO DE SEGURIDAD: Salto detectado de ${timeDiff/1000}s. Reintentando seek a $_lastStablePositionMs');
+        _engineSeek(Duration(milliseconds: _lastStablePositionMs));
+        _isStabilizing = true; 
+        _startStabilizationTimer();
+        return;
+      }
+
+      _lastStablePositionMs = ms;
+      _resumePosition = ms;
+
+      if ((ms - _lastUiPersistenceMs).abs() > 5000 && ms > 5000 && duration > 0) {
+        _lastUiPersistenceMs = ms;
+        _updateHistory(positionMs: ms, durationMs: duration);
+      }
+
+      if (!_isOpEd) {
+        final double progress = ms / duration;
+        final Duration remaining = Duration(milliseconds: duration - ms);
+
+        if (_policy.preloadNext && progress >= 0.90) {
+          ref.read(playerPreloadControllerProvider).triggerNextPreload(
+            currentSource: _currentSource, 
+            currentEpisode: _activeEpisode, 
+            totalEpisodes: widget.totalEpisodes, 
+            currentSourceUrl: _currentSourceUrl,
+            category: widget.category,
+          );
+        }
+
+        // En vivo/directo M3U no hay "siguiente episodio": nunca mostrar
+        // el overlay ni arrancar su countdown.
+        bool shouldShowNext = false;
+        if (!_isLiveStream) {
+          if (_policy.nextContentThreshold != null && progress >= _policy.nextContentThreshold!) {
+            shouldShowNext = true;
+          } else if (_policy.remainingTimeThreshold != null && remaining <= _policy.remainingTimeThreshold!) {
+            shouldShowNext = true;
+          }
+        }
+
+        if (shouldShowNext && !_showNextNotifier.value) {
+          // DIFERIMIENTO ASÍNCRONO TOTAL: Sacar la actualización del frame actual
+          Future.delayed(Duration.zero, () {
+            if (mounted) _showNextNotifier.value = true;
+          });
+        } else if (!shouldShowNext && _showNextNotifier.value) {
+          Future.delayed(Duration.zero, () {
+            if (mounted) {
+              _showNextNotifier.value = false;
+              if (_autoplayCountdown >= 0 && !_isAutoplayResume) {
+                _autoplayTimer?.cancel();
+                setState(() => _autoplayCountdown = -1);
+              }
+            }
+          });
+        }
+      }
+    }
+    _lastFrameMs = ms;
+  
+  }
+
+  void _onEngineBuffering(bool buffering, int debounceMs) {
+    if (buffering) {
+      PlaybackTelemetry.instance.markBufferingStart();
+    } else {
+      PlaybackTelemetry.instance.markBufferingEnd();
+    }
+    if (!mounted) return;
+    if (_enginePlaying && buffering) return;
+    _bufferingDebounceTimer?.cancel();
+    if (buffering) {
+      _bufferingDebounceTimer = Timer(Duration(milliseconds: debounceMs), () {
+        if (mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _isLoading = true);
+          });
+        }
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          // FIX Episodio: con motor que pinta fuera de Flutter (SurfaceView o
+          // ExoPlayer) NO limpiamos `_isLoading` aquí. El evento
+          // `buffering == false` puede dispararse antes de que el primer frame
+          // del video nuevo llegue a la pantalla; limpiarlo aquí borraba el
+          // overlay de "Cargando..." prematuramente, dejando visible el frame
+          // congelado de la sesión anterior. El `_posSubscription` retira
+          // `_isLoading` cuando la posición real avanza (`ms > 100`), indicando
+          // que el frame fue presentado.
+          if (!_engineWaitsForFirstFrame) {
+            setState(() => _isLoading = false);
+          }
+        }
+      });
+    }
+  
+  }
+
+  void _onEngineCompleted(bool completed) {
+    if (mounted) setState(() => _isCompleted = completed);
+    
+    if (completed && !_isStabilizing) {
+      final ms = _enginePosition.inMilliseconds;
+      final duration = _engineDuration.inMilliseconds;
+      if (ms > 0 && _lastStablePositionMs > 0 && (ms - _lastStablePositionMs).abs() > 600000) {
+         debugPrint('[player] EOF falso detectado por latencia de red. Ignorando.');
+         return;
+      }
+
+      if (duration > 0 && ms > (duration * 0.9)) {
+         _updateHistory(
+          positionMs: duration,
+          durationMs: duration,
+          force: false,
+        );
+        if (!_isOpEd && !_isTrailer && _currentEpisode != null && widget.totalEpisodes != null) {
+          final currentEpNum = int.tryParse(_currentEpisode!) ?? 0;
+          if (currentEpNum > 0 && currentEpNum < widget.totalEpisodes!) {
+            final nextEpNum = currentEpNum + 1;
+            _historyNotifier?.updatePosition(
+              contentId: widget.contentId,
+              season: widget.season,
+              episode: nextEpNum.toString(),
+              positionMs: 0,
+              durationMs: 0,
+              title: widget.title,
+              metadataTitle: widget.metadataTitle,
+              posterUrl: widget.posterUrl,
+              bannerUrl: widget.bannerUrl,
+              category: widget.category,
+              source: widget.source,
+              totalEpisodes: widget.totalEpisodes,
+              force: true,
+            );
+          }
+        }
+        if (!_isOpEd && !_isTrailer && _autoplayCountdown == -1) _startAutoplayCountdown(isResume: false);
+      }
+    }
+  
+  }
+
+  /// Conecta los streams nativos a los mismos handlers que media_kit.
+  void _setupExoListeners() {
+    final exo = _exoPlayer;
+    if (exo == null) return;
+
+    _posSubscription?.cancel();
+    _bufferingSubscription?.cancel();
+    _completedSubscription?.cancel();
+    _errorSubscription?.cancel();
+    _playingSubscription?.cancel();
+    _tracksSubscription?.cancel();
+
+    _playingSubscription = exo.streams.playing.stream.listen(_onEnginePlaying);
+    _posSubscription = exo.streams.position.stream.listen(_onEnginePosition);
+    _bufferingSubscription = exo.streams.buffering.stream
+        .listen((b) => _onEngineBuffering(b, _engineBufferingDebounceMs));
+    _completedSubscription =
+        exo.streams.completed.stream.listen(_onEngineCompleted);
+    _errorSubscription = exo.streams.error.stream.listen(_onEngineError);
+  }
+
+  /// Abre el stream en el motor nativo con la misma posicion/estado que el
+  /// flujo de media_kit (reanudacion, autoplay y overlay de carga).
+  Future<void> _startExoPlayback(
+    String videoUrl,
+    Map<String, String> headers,
+  ) async {
+    _exoPlayer ??= mobile_exo.AurisExoPlayer();
+    _setupExoListeners();
+
+    // Notificación / lock screen / Bluetooth: el handler habla con el motor
+    // nativo, igual que la rama media_kit (antes la rama exo salía antes de
+    // `audioHandler.attach` y no había controles del sistema).
+    audioHandler.attachExo(
+      _exoPlayer!,
+      title: widget.metadataTitle ?? widget.title ?? 'AurisTV',
+      artist: widget.category,
+      artUri: (widget.bannerUrl != null && widget.bannerUrl!.isNotEmpty)
+          ? widget.bannerUrl
+          : widget.posterUrl,
+    );
+
+    final bool resume = _resumePosition > 3000 && !_isAutoplayResume;
+    try {
+      await _exoPlayer!.open(
+        videoUrl,
+        headers: headers,
+        startAt: Duration(milliseconds: resume ? _resumePosition : 0),
+        autoplay: !_isAutoplayResume,
+      );
+      debugPrint('[player exo] open startAt=${resume ? _resumePosition : 0} '
+          'autoplay=${!_isAutoplayResume} url=$videoUrl');
+
+      if (!mounted) return;
+      setState(() {
+        _hasResetPosition = true;
+        _showControls = true;
+        _isStabilizing = false;
+        if (_isAutoplayResume) _isLoading = false;
+      });
+      _startHideTimer();
+
+      if (_resumeCountdownPending) {
+        _resumeCountdownPending = false;
+        _startAutoplayCountdown(isResume: true);
+      }
+    } catch (e) {
+      debugPrint('[player exo] open error: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _playbackError = 'No se pudo abrir el video con ExoPlayer.';
+      });
+    }
+  }
+
   Future<void> _initPlayer(String videoUrl, [Map<String, String> headers = const {}]) async {
     // Detect if this is a WebM file (OP/ED often uses WebM container)
     _isWebM = videoUrl.toLowerCase().contains('.webm');
@@ -4086,8 +4674,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       season: widget.season,
       source: _currentSource,
       triggerOpen: false,
+      // En modo exo el stream lo abre `_startExoPlayback`; crear el Player
+      // de media_kit dejaria un segundo motor (audio doble y estado
+      // desincronizado).
+      createPlayer: !_useExoEngine,
       episodeTitle: ref.read(activePlayerProvider.notifier).episodeInfoFor(_activeEpisode)?.title,
     );
+
+    final Map<String, String> engineHeaders = Map.from(headers);
+    if (videoUrl.contains('animethemes.moe') &&
+        !engineHeaders.containsKey('Referer')) {
+      engineHeaders['Referer'] = 'https://animethemes.moe/';
+    }
+
+    if (_useExoEngine) {
+      await _startExoPlayback(videoUrl, engineHeaders);
+      return;
+    }
 
     if (_player == null) {
       final active = ref.read(activePlayerProvider);
@@ -4122,119 +4725,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     // Si el video arranca a reproducirse (p.ej. tras un error de codec no
     // fatal en una pista de audio), retiramos cualquier cartel de error.
-    _playingSubscription = player.stream.playing.listen((playing) {
-      if (!mounted) return;
-      
-      // Manage wake lock: acquire when playing, release when paused/stopped
-      if (playing) {
-        _acquireWakeLock();
-      } else {
-        _releaseWakeLock();
-      }
-      
-      if (playing) {
-        setState(() {
-          _playbackError = null;
-          // FIX Episodio: En modo nativo NO limpiamos `_isLoading` aquí. El
-          // evento `playing` puede dispararse cuando el audio arranca, antes de
-          // que el primer frame del video nuevo llegue a la SurfaceView. Si lo
-          // limpiamos, el overlay de "Cargando..." se retira y queda visible el
-          // frame congelado de la sesión anterior (audio del nuevo episodio,
-          // video congelado). El `_posSubscription` es quien retira `_isLoading`
-          // cuando la posición real avanza (primer frame presentado).
-          if (!_useNativeMobileSurface) _isLoading = false;
-          _webNeedsInteraction = false; // Si empieza a sonar, ya no necesitamos interaction
-          _extractRefreshCount = 0;
-        });
-        _applyVolume();
-      }
-    });
-
     // Audio multi-pista (HLS EXT-X-MEDIA ES/EN): mpv arranca con la primera
     // pista; forzamos Español una vez aparecen las pistas reales.
+    _posSubscription = player.stream.position.listen(_onEnginePosition);
+    _bufferingSubscription = player.stream.buffering
+        .listen((b) => _onEngineBuffering(b, pcfg.bufferingDebounceMs));
+    _completedSubscription =
+        player.stream.completed.listen(_onEngineCompleted);
+    _errorSubscription = player.stream.error.listen(_onEngineError);
+    _playingSubscription = player.stream.playing.listen(_onEnginePlaying);
+
     _tracksSubscription = player.stream.tracks.listen((tracks) {
       if (mounted) _maybeAutoSelectSpanishAudio(player, tracks);
-    });
-
-    _errorSubscription = player.stream.error.listen((message) {
-      if (!mounted) return;
-      
-      final String errorMsg = message.toString();
-
-      // Senior Web Fix: Detectar bloqueo de autoplay por falta de interacción del usuario
-      if (kIsWeb && errorMsg.contains('interact')) {
-        debugPrint('[player web] Autoplay bloqueado. Requiere interacción del usuario.');
-        setState(() {
-          _webNeedsInteraction = true;
-          _isLoading = false;
-        });
-        return;
-      }
-
-      if (errorMsg.contains('DEMUXER_ERROR') || errorMsg.contains('COULD_NOT_PARSE')) {
-        // La URL firmada murió (tokens vimeos rotan por extract). Re-extraer
-        // con backoff en vez de reintentar la misma URL en loop (eso generaba
-        // la tormenta de 403s en el server). Trailers/YouTube no expiran:
-        // esos sí reintentan la misma URL como antes.
-        if (!_isTrailer && _extractRefreshCount < _kMaxExtractRefresh) {
-          _extractRefreshCount++;
-          PlaybackTelemetry.instance.markError('AURI1002');
-          final wait = Duration(seconds: _extractRefreshCount == 1 ? 2 : 5);
-          debugPrint('[player recovery] URL expirada? Refresh extract #$_extractRefreshCount en ${wait.inSeconds}s...');
-          Future.delayed(wait, () {
-            if (!mounted) return;
-            // Invalidar SOLO esta instancia (no toda la familia): invalidar la
-            // familia reconstruía Consumers defunctos de otras pantallas
-            // (prefetch) → crash markNeedsBuild. Lee estado actual por si el
-            // usuario cambió de servidor en la espera.
-            try {
-              ref.invalidate(extractProvider(ExtractParams(
-                url: _currentSourceUrl,
-                source: _currentSource,
-                category: widget.category,
-              )));
-            } catch (_) {
-              ref.invalidate(extractProvider);
-    ref.invalidate(extractStreamProvider);
-            }
-            setState(() {
-              _hasInitialized = false;
-              _isLoading = true;
-              _playbackError = null;
-              _extractTracks = [];
-            });
-          });
-        } else {
-          debugPrint('[player recovery] Sin más refreshes (intentos agotados o trailer). Reintentando misma URL...');
-          _retryPlayback();
-        }
-        return;
-      }
-
-      if (kIsWeb && message.contains('interrupted')) {
-        debugPrint('[player] Ignorando error de interrupción normal en Web');
-        return;
-      }
-
-      // Ignorar errores no fatales de comandos MPV (ej. seek antes de que el demuxer esté listo)
-      if (errorMsg.contains('_command(seek') ||
-          errorMsg.contains('seek') ||
-          errorMsg.contains('command event')) {
-        debugPrint('[player] Ignorando error no fatal de comando MPV: $errorMsg');
-        return;
-      }
-
-      debugPrint('[player] error: $message');
-      final errInfo = describePlaybackError(message);
-      PlaybackTelemetry.instance.markError(errInfo.code);
-      Future.delayed(const Duration(milliseconds: 1200), () {
-        if (!mounted) return;
-        if (player.state.playing) return;
-        setState(() {
-          _isLoading = false;
-          _playbackError = errInfo.display;
-        });
-      });
     });
 
     _logSubscription = player.stream.log.listen((entry) {
@@ -4256,211 +4758,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       }
     });
 
-    _posSubscription = player.stream.position.listen((pos) {
-      if (!mounted) return;
-      _reportStatusToRemote(); // Reportar a Auris Remote
-      final ms = pos.inMilliseconds;
-      if (ms > 0) PlaybackTelemetry.instance.markFirstFrame();
-      final duration = player.state.duration.inMilliseconds;
-
-      // Senior UI Fix: Sincronizar la desaparición del cargando con el inicio real de audio/video.
-      if (mounted && player.state.playing && ms > 0) {
-        final bool posIsReady = _resumePosition > 3000
-            ? ((ms - _resumePosition).abs() < 5000 || ms >= _resumePosition)
-            : ms > 100;
-        if (posIsReady) {
-          _hasResetPosition = true;
-          if (_isLoading || _holdingFirstFrame || !_nativeSurfaceReady) {
-            setState(() {
-              _isLoading = false;
-              _holdingFirstFrame = false;
-              _nativeSurfaceReady = true;
-            });
-          }
-        }
-      }
-
-      if (!_hasResetPosition) {
-        if (_resumePosition > 3000) {
-          if ((ms - _resumePosition).abs() < 5000) _hasResetPosition = true;
-          return;
-        } else {
-          _hasResetPosition = true; 
-          return;
-        }
-      }
-
-      // Senior Resume Fix: Solo nativo. Si tras confirmar la reanudación la
-      // posición cae a ~0 (demuxer reiniciado por error de codec av1/buffering),
-      // re-aplicamos el seek al punto de reanudación. Limitado a pocos intentos
-      // y se ignora si el usuario buscó manualmente o pausó.
-      if (!kIsWeb &&
-          _resumePosition > 3000 &&
-          _resumeGuardRetries < 3 &&
-          _resumeGuardUntil != null &&
-          DateTime.now().isBefore(_resumeGuardUntil!) &&
-          ms < 1000 &&
-          !_userHasPaused &&
-          (_lastManualSeekTime == null ||
-              DateTime.now().difference(_lastManualSeekTime!) > const Duration(seconds: 5))) {
-        _resumeGuardRetries++;
-        debugPrint('[player] Resume guard: posición cayó a $ms tras confirmar $_resumePosition. Re-seeking.');
-        _lastStablePositionMs = _resumePosition;
-        _lastFrameMs = _resumePosition;
-        _player?.seek(Duration(milliseconds: _resumePosition));
-        _isStabilizing = true;
-        _startStabilizationTimer();
-        return;
-      }
-
-      final bool isTrustworthy = !_isStabilizing && player.state.playing && !player.state.buffering;
-
-      if (isTrustworthy) {
-        final int timeDiff = (ms - _lastStablePositionMs).abs();
-        if (timeDiff > 600000 && _lastStablePositionMs > 0) {
-          debugPrint('[PlaybackHistory] BLOQUEO DE SEGURIDAD: Salto detectado de ${timeDiff/1000}s. Reintentando seek a $_lastStablePositionMs');
-          _player?.seek(Duration(milliseconds: _lastStablePositionMs));
-          _isStabilizing = true; 
-          _startStabilizationTimer();
-          return;
-        }
-
-        _lastStablePositionMs = ms;
-        _resumePosition = ms;
-
-        if ((ms - _lastUiPersistenceMs).abs() > 5000 && ms > 5000 && duration > 0) {
-          _lastUiPersistenceMs = ms;
-          _updateHistory(positionMs: ms, durationMs: duration);
-        }
-
-        if (!_isOpEd) {
-          final double progress = ms / duration;
-          final Duration remaining = Duration(milliseconds: duration - ms);
-
-          if (_policy.preloadNext && progress >= 0.90) {
-            ref.read(playerPreloadControllerProvider).triggerNextPreload(
-              currentSource: _currentSource, 
-              currentEpisode: _activeEpisode, 
-              totalEpisodes: widget.totalEpisodes, 
-              currentSourceUrl: _currentSourceUrl,
-              category: widget.category,
-            );
-          }
-
-          // En vivo/directo M3U no hay "siguiente episodio": nunca mostrar
-          // el overlay ni arrancar su countdown.
-          bool shouldShowNext = false;
-          if (!_isLiveStream) {
-            if (_policy.nextContentThreshold != null && progress >= _policy.nextContentThreshold!) {
-              shouldShowNext = true;
-            } else if (_policy.remainingTimeThreshold != null && remaining <= _policy.remainingTimeThreshold!) {
-              shouldShowNext = true;
-            }
-          }
-
-          if (shouldShowNext && !_showNextNotifier.value) {
-            // DIFERIMIENTO ASÍNCRONO TOTAL: Sacar la actualización del frame actual
-            Future.delayed(Duration.zero, () {
-              if (mounted) _showNextNotifier.value = true;
-            });
-          } else if (!shouldShowNext && _showNextNotifier.value) {
-            Future.delayed(Duration.zero, () {
-              if (mounted) {
-                _showNextNotifier.value = false;
-                if (_autoplayCountdown >= 0 && !_isAutoplayResume) {
-                  _autoplayTimer?.cancel();
-                  setState(() => _autoplayCountdown = -1);
-                }
-              }
-            });
-          }
-        }
-      }
-      _lastFrameMs = ms;
-    });
-
-    _bufferingSubscription = player.stream.buffering.listen((buffering) {
-      if (buffering) {
-        PlaybackTelemetry.instance.markBufferingStart();
-      } else {
-        PlaybackTelemetry.instance.markBufferingEnd();
-      }
-      if (!mounted) return;
-      if (player.state.playing && buffering) return;
-      _bufferingDebounceTimer?.cancel();
-      if (buffering) {
-        _bufferingDebounceTimer = Timer(Duration(milliseconds: pcfg.bufferingDebounceMs), () {
-          if (mounted) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) setState(() => _isLoading = true);
-            });
-          }
-        });
-      } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            // FIX Episodio: En modo nativo NO limpiamos `_isLoading` aquí.
-            // El evento `buffering == false` puede dispararse antes de que el
-            // primer frame del video nuevo llegue a la SurfaceView; limpiarlo
-            // aquí borraba el overlay de "Cargando..." prematuramente, dejando
-            // visible el frame congelado de la sesión anterior. El
-            // `_posSubscription` retira `_isLoading` cuando la posición real
-            // avanza (`ms > 1000`), indicando que el frame fue presentado.
-            if (!_useNativeMobileSurface) {
-              setState(() => _isLoading = false);
-            }
-          }
-        });
-      }
-    });
-
-    _completedSubscription = player.stream.completed.listen((completed) {
-      if (mounted) setState(() => _isCompleted = completed);
-      
-      if (completed && !_isStabilizing) {
-        final ms = player.state.position.inMilliseconds;
-        final duration = player.state.duration.inMilliseconds;
-        if (ms > 0 && _lastStablePositionMs > 0 && (ms - _lastStablePositionMs).abs() > 600000) {
-           debugPrint('[player] EOF falso detectado por latencia de red. Ignorando.');
-           return;
-        }
-
-        if (duration > 0 && ms > (duration * 0.9)) {
-           _updateHistory(
-            positionMs: duration,
-            durationMs: duration,
-            force: false,
-          );
-          if (!_isOpEd && !_isTrailer && _currentEpisode != null && widget.totalEpisodes != null) {
-            final currentEpNum = int.tryParse(_currentEpisode!) ?? 0;
-            if (currentEpNum > 0 && currentEpNum < widget.totalEpisodes!) {
-              final nextEpNum = currentEpNum + 1;
-              _historyNotifier?.updatePosition(
-                contentId: widget.contentId,
-                season: widget.season,
-                episode: nextEpNum.toString(),
-                positionMs: 0,
-                durationMs: 0,
-                title: widget.title,
-                metadataTitle: widget.metadataTitle,
-                posterUrl: widget.posterUrl,
-                bannerUrl: widget.bannerUrl,
-                category: widget.category,
-                source: widget.source,
-                totalEpisodes: widget.totalEpisodes,
-                force: true,
-              );
-            }
-          }
-          if (!_isOpEd && !_isTrailer && _autoplayCountdown == -1) _startAutoplayCountdown(isResume: false);
-        }
-      }
-    });
-
-    final Map<String, String> finalHeaders = Map.from(headers);
-    if (videoUrl.contains('animethemes.moe') && !finalHeaders.containsKey('Referer')) {
-      finalHeaders['Referer'] = 'https://animethemes.moe/';
-    }
 
     // Detect if this is a WebM file (OP/ED often uses WebM container)
     final bool isWebM = videoUrl.toLowerCase().contains('.webm');
@@ -4539,10 +4836,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         platform.setProperty('demuxer-lavf-o', _tvMpvParityTest
             ? 'probesize=5000000,analyzeduration=5000000,seek2any=1'
             : 'probesize=10000000,analyzeduration=10000000,seek2any=1');
-        platform.setProperty('user-agent', finalHeaders['User-Agent'] ?? 'Mozilla/5.0');
+        platform.setProperty('user-agent', engineHeaders['User-Agent'] ?? 'Mozilla/5.0');
 
-        if (finalHeaders.containsKey('Referer')) {
-          platform.setProperty('referrer', finalHeaders['Referer']!);
+        if (engineHeaders.containsKey('Referer')) {
+          platform.setProperty('referrer', engineHeaders['Referer']!);
         }
       }
     } catch (_) {}
@@ -4621,7 +4918,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         await player.open(
           Media(
             videoUrl,
-            httpHeaders: finalHeaders,
+            httpHeaders: engineHeaders,
           ), 
           play: !needsResumeSeek
         );
@@ -4750,7 +5047,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // Senior Autoplay Fix: Pausar el stream anterior ANTES de abrir el nuevo para
     // evitar audio de fondo mientras el HLS nuevo carga (cambios de episodio/fuente).
     player.pause();
-    player.open(Media(videoUrl, httpHeaders: finalHeaders)).then((_) {
+    player.open(Media(videoUrl, httpHeaders: engineHeaders)).then((_) {
       if (!mounted) return;
       setState(() => _showControls = true);
       _startHideTimer();
@@ -4977,7 +5274,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
   void _initYoutubePlayer(String videoId) {
     if (_player != null) {
-      _player!.pause();
+      _enginePause();
     }
     _ytController?.close();
     _ytController = null;
@@ -5050,7 +5347,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     
     // Senior Stability Fix: Parar el motor nativo inmediatamente al pasar a modo Externo/Embed
     // Esto asegura que el audio anterior se detenga al cambiar de fuente
-    _player?.stop();
+    _engineStop();
     
     final isWebOrDesktop = kIsWeb || (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
@@ -5135,8 +5432,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     } catch (_) {}
     _webViewController = null;
 
-    final ms = _player?.state.position.inMilliseconds ?? 0;
-    final duration = _player?.state.duration.inMilliseconds ?? 0;
+    final ms = _enginePosition.inMilliseconds;
+    final duration = _engineDuration.inMilliseconds;
     
     // Senior Shield: Solo guardamos si el reproductor realmente logró sincronizar la posición
     // de reanudación. Si cerramos antes de que MPV enganche, evitamos sobreescribir con 0ms.
@@ -5161,10 +5458,32 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       ));
     }
 
-    if (_player != null) {
+    if (_player != null || _exoPlayer != null) {
       audioHandler.detach();
       // Senior Fix: Ya no matamos al player aquí, lo gestiona el Global Provider
       _player = null;
+    }
+
+    // Motor cedido por el watch: se devuelve en vez de liberarlo, así volver
+    // atrás retoma la reproducción sin reabrir el stream ni mostrar spinner.
+    final mobile_exo.AurisExoPlayer? exo = _exoPlayer;
+    final Duration exoPosition = _enginePosition;
+    _exoPlayer = null;
+    if (exo != null) {
+      // Solo se devuelve si el motor sigue en el mismo stream que cedió el
+      // watch; si aquí se cambió de episodio, ese motor ya no le sirve.
+      if (_adoptedExoEngine && _currentStreamUrl == _adoptedStreamUrl) {
+        PlaybackHandoff.transfer(
+          streamUrl: _currentStreamUrl,
+          headers: _currentStreamHeaders,
+          position: exoPosition,
+          engine: exo,
+        );
+      } else {
+        exo.dispose();
+        // Sin devolución, el watch vuelve a ser dueño de su motor.
+        PlaybackHandoff.adoptedByFullscreen = false;
+      }
     }
 
     if (kIsWeb) {
@@ -5239,8 +5558,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     //    directo en coords portrait y se evita el deslizamiento cruzado
     //    del re-snap (landscape -> portrait). En portrait no se difiere.
     try {
-      final ms = _player?.state.position.inMilliseconds ?? 0;
-      final duration = _player?.state.duration.inMilliseconds ?? 0;
+      final ms = _enginePosition.inMilliseconds;
+      final duration = _engineDuration.inMilliseconds;
       if (_hasResetPosition && ms > 3000 && duration > 0) {
         _historyNotifier?.flush();
       }
@@ -5305,8 +5624,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     // Guardar historial de progreso
     try {
-      final ms = _player?.state.position.inMilliseconds ?? 0;
-      final duration = _player?.state.duration.inMilliseconds ?? 0;
+      final ms = _enginePosition.inMilliseconds;
+      final duration = _engineDuration.inMilliseconds;
       if (_hasResetPosition && ms > 3000 && duration > 0) {
         _historyNotifier?.flush();
       }
@@ -5418,7 +5737,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
     // Senior Restoration: Si ya estamos inicializados (viniendo de MiniPlayer),
     // devolvemos la vista directamente sin disparar nuevas extracciones.
-    if (_hasInitialized && _player != null) {
+    if (_hasInitialized && _engineAlive) {
       return Material(
         color: Colors.black, 
         child: isFull 
@@ -5605,15 +5924,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     }
 
     // 4. Si el reproductor local sigue cargado en memoria, reanudar
-    final player = _player;
-    if (player != null) {
+    if (_engineAlive) {
       setState(() => _userHasPaused = false);
       if (resumeMs > 3000) {
-        player.seek(Duration(milliseconds: resumeMs)).then((_) {
-          if (mounted && !_isDisposed) player.play();
+        _engineSeek(Duration(milliseconds: resumeMs)).then((_) {
+          if (mounted && !_isDisposed) _enginePlay();
         });
       } else {
-        player.play();
+        _enginePlay();
       }
     } else {
       // Si no hay reproductor local cargado, re-inicializar
@@ -6601,13 +6919,31 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
           // Capa Modo Ambiente Cinematográfico (YouTube Style)
           if (ref.watch(settingsProvider.select((s) => s.ambientModeEnabled)))
             Positioned.fill(
-              child: CinematicAmbientLighting(
-                player: _player,
-                intensity: 0.45,
-                blurSigma: 60.0,
-              ),
+              child: _useExoEngine
+                  ? IgnorePointer(
+                      child: AmbientGlow(
+                        imageUrl: (widget.bannerUrl?.isNotEmpty ?? false)
+                            ? widget.bannerUrl!
+                            : (widget.posterUrl ?? ''),
+                      ),
+                    )
+                  : CinematicAmbientLighting(
+                      player: _player,
+                      intensity: 0.45,
+                      blurSigma: 60.0,
+                    ),
             ),
-          if (_webViewController != null)
+          if (_useExoEngine && _exoPlayer != null)
+            ColoredBox(
+              color: Colors.black,
+              child: RepaintBoundary(
+                child: FittedExoVideoSurface(
+                  player: _exoPlayer!,
+                  fit: _videoFit,
+                ),
+              ),
+            )
+          else if (_webViewController != null)
             RepaintBoundary(child: WebViewWidget(controller: _webViewController!))
           else if (_useNativeMobileSurface && _mobileSurfaceMounted)
             // SurfaceView nativo (punch-out). Sin opacity/transform/clip sobre
@@ -6704,8 +7040,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                             return;
                           }
                           if (!_isMobileDevice) {
-                            final bool wasPlaying = _player?.state.playing ?? false;
-                            if (wasPlaying) _player?.pause(); else _player?.play();
+                            final bool wasPlaying = _enginePlaying;
+                            if (wasPlaying) _enginePause(); else _enginePlay();
                             _showCentralIndicator(!wasPlaying);
                             if (!_showControls) setState(() => _showControls = true);
                             _startHideTimer();
@@ -6717,10 +7053,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                         onLongPressStart: (_) {
                           if (_isLocked) return;
                           
-                          _wasPlayingBeforeLongPress = _player?.state.playing ?? false;
-                          _player?.setRate(2.0);
+                          _wasPlayingBeforeLongPress = _enginePlaying;
+                          _engineSetRate(2.0);
                           if (!_wasPlayingBeforeLongPress) {
-                            _player?.play();
+                            _enginePlay();
                           }
                           setState(() {
                             _isLongPressSpeedActive = true;
@@ -6731,9 +7067,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                         onLongPressEnd: (_) {
                           if (!_isLongPressSpeedActive) return;
                           
-                          _player?.setRate(_playbackSpeed);
+                          _engineSetRate(_playbackSpeed);
                           if (!_wasPlayingBeforeLongPress) {
-                            _player?.pause();
+                            _enginePause();
                           }
                           setState(() {
                             _isLongPressSpeedActive = false;
@@ -6742,9 +7078,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                         onLongPressCancel: () {
                           if (!_isLongPressSpeedActive) return;
                           
-                          _player?.setRate(_playbackSpeed);
+                          _engineSetRate(_playbackSpeed);
                           if (!_wasPlayingBeforeLongPress) {
-                            _player?.pause();
+                            _enginePause();
                           }
                           setState(() {
                             _isLongPressSpeedActive = false;
@@ -6758,27 +7094,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                         }, 
                         onHorizontalDragStart: (details) {
                           if (_isLocked || !ResponsiveUtils.isNative) return;
-                          final duration = _player?.state.duration ?? Duration.zero;
+                          final duration = _engineDuration;
                           if (duration.inMilliseconds <= 0) return;
                           
-                          _wasPlayingBeforeSeek = _player?.state.playing ?? false;
+                          _wasPlayingBeforeSeek = _enginePlaying;
                           if (_wasPlayingBeforeSeek) {
-                            _player?.pause();
+                            _enginePause();
                           }
 
                           setState(() {
                             _showSeekIndicator = true;
-                            _seekTargetDuration = _player?.state.position ?? Duration.zero;
+                            _seekTargetDuration = _enginePosition;
                             _seekDiff = Duration.zero;
                             _showControls = false;
                           });
                           HapticFeedback.selectionClick();
                         },
                         onHorizontalDragUpdate: (details) {
-                          if (!_showSeekIndicator || _player == null) return;
+                          if (!_showSeekIndicator || !_engineAlive) return;
                           
                           final double screenWidth = MediaQuery.sizeOf(context).width;
-                          final duration = _player!.state.duration;
+                          final duration = _engineDuration;
                           // Senior Plus: Sensibilidad de búsqueda (deslizar toda la pantalla = 2 min de búsqueda o duración total si es menor)
                           final double sensitivityMs = (duration.inMinutes > 2) ? 120000.0 : duration.inMilliseconds.toDouble();
                           final double deltaMs = (details.primaryDelta! / screenWidth) * sensitivityMs;
@@ -6786,17 +7122,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                           setState(() {
                             final newMs = (_seekTargetDuration.inMilliseconds + deltaMs).clamp(0.0, duration.inMilliseconds.toDouble());
                             _seekTargetDuration = Duration(milliseconds: newMs.toInt());
-                            _seekDiff = Duration(milliseconds: _seekTargetDuration.inMilliseconds - (_player!.state.position.inMilliseconds));
+                            _seekDiff = Duration(milliseconds: _seekTargetDuration.inMilliseconds - _enginePosition.inMilliseconds);
                           });
                         },
                         onHorizontalDragEnd: (details) {
                           if (!_showSeekIndicator) return;
                           
-                          _player?.seek(_seekTargetDuration);
-                          _updateHistory(positionMs: _seekTargetDuration.inMilliseconds, durationMs: _player?.state.duration.inMilliseconds ?? 0, force: true);
+                          _engineSeek(_seekTargetDuration);
+                          _updateHistory(positionMs: _seekTargetDuration.inMilliseconds, durationMs: _engineDuration.inMilliseconds, force: true);
                           
                           if (_wasPlayingBeforeSeek) {
-                            _player?.play();
+                            _enginePlay();
                           }
 
                           setState(() {
@@ -7089,7 +7425,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                          ),
                          onPressed: () {
                            setState(() => _webNeedsInteraction = false);
-                           _player?.play();
+                           _enginePlay();
                          },
                           icon: AurisIcon(AurisIcons.play, color: Colors.white, size: 28),
                           label: const Text('REPRODUCIR AHORA', style: TextStyle(fontWeight: FontWeight.w900)),
@@ -7565,8 +7901,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
   Widget _buildPlayPauseButton({double? size}) {
     final double buttonSize = size ?? (_isMobileDevice ? 64 : 44); // Unificado a 44px
-    final Stream<bool> playStream = _player?.stream.playing ?? const Stream.empty();
-    final bool initialPlay = _player?.state.playing ?? false;
+    final Stream<bool> playStream = _enginePlayingStream;
+    final bool initialPlay = _enginePlaying;
 
     return StreamBuilder<bool>(
       stream: playStream, 
@@ -7590,15 +7926,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                 _isStabilizing = true;
                 _lastStablePositionMs = 0;
               });
-              _player?.seek(Duration.zero);
-              _player?.play();
+              _engineSeek(Duration.zero);
+              _enginePlay();
             } else {
               if (isPlaying) {
                 _userHasPaused = true;
-                _player?.pause();
+                _enginePause();
               } else {
                 _userHasPaused = false;
-                _player?.play();
+                _enginePlay();
               }
               _startHideTimer();
             }
@@ -7817,15 +8153,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   }
 
   Widget _buildDurationCapsule() {
-    final Stream<Duration> posStream = _player?.stream.position ?? const Stream.empty();
-    final Duration initialPos = _player?.state.position ?? Duration.zero;
+    final Stream<Duration> posStream = _enginePositionStream;
+    final Duration initialPos = _enginePosition;
 
     return StreamBuilder<Duration>(
       stream: posStream,
       initialData: initialPos,
       builder: (context, snapshot) {
         final position = snapshot.data ?? initialPos;
-        final duration = _player?.state.duration ?? Duration.zero;
+        final duration = _engineDuration;
         return Container(
           height: 44, // Unificado a 44px
           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -8002,10 +8338,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   }
 
   Widget _buildMobileTimeline() {
-    final Stream<Duration> posStream = _player?.stream.position ?? const Stream.empty();
-    final Duration initialPos = _player?.state.position ?? Duration.zero;
-    final Stream<Duration> bufferStream = _player?.stream.buffer ?? const Stream.empty();
-    final Duration initialBuffer = _player?.state.buffer ?? Duration.zero;
+    final Stream<Duration> posStream = _enginePositionStream;
+    final Duration initialPos = _enginePosition;
+    final Stream<Duration> bufferStream = _engineBufferStream;
+    final Duration initialBuffer = _engineBuffer;
 
     final double screenWidth = MediaQuery.sizeOf(context).width;
     final double sliderWidth = (screenWidth - 48).clamp(0.0, double.infinity);
@@ -8022,7 +8358,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
                   onHover: (event) {
-                    final duration = _player?.state.duration ?? Duration.zero;
+                    final duration = _engineDuration;
                     if (duration.inMilliseconds <= 0) return;
                     
                     final double localX = event.localPosition.dx - 24; 
@@ -8044,7 +8380,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
               initialData: initialPos,
               builder: (context, snapshot) {
                 final position = snapshot.data ?? initialPos;
-                final duration = _player?.state.duration ?? Duration.zero;
+                final duration = _engineDuration;
                 final double maxMs = duration.inMilliseconds.toDouble().clamp(0.01, double.infinity);
                 final double currentMs = position.inMilliseconds.toDouble().clamp(0.0, maxMs);
 
@@ -8092,7 +8428,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
                           _lastManualSeekTime = DateTime.now();
                           _lastFrameMs = targetMs;
                           _lastStablePositionMs = targetMs;
-                          _player?.seek(Duration(milliseconds: targetMs));
+                          _engineSeek(Duration(milliseconds: targetMs));
                           _startStabilizationTimer();
                           _updateHistory(positionMs: targetMs, durationMs: duration.inMilliseconds, force: false);
                         },
@@ -8153,7 +8489,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
           initialData: initialPos,
           builder: (context, snapshot) {
             final position = snapshot.data ?? initialPos;
-            final duration = _player?.state.duration ?? Duration.zero;
+            final duration = _engineDuration;
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(

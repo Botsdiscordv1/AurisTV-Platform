@@ -10,6 +10,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:auris_core/auris_core.dart';
 
 import '../../../player/presentation/mobile_video_surface.dart';
+import '../../../player/exo/auris_exo_player.dart' as mobile_exo;
+import '../../../player/exo/exo_video_surface.dart';
+import '../../../player/exo/playback_handoff.dart';
 
 class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   const MobileEmbeddedPlayer({
@@ -83,6 +86,7 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
 class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   Timer? _hideControlsTimer;
   String _lastOpenedUrl = '';
+  Map<String, String> _lastOpenedHeaders = const <String, String>{};
   StreamSubscription? _posSubscription;
   StreamSubscription? _playSubscription;
   StreamSubscription? _bufSubscription;
@@ -117,6 +121,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   /// cada build, lo que en Android re-monta el vídeo.
   VideoController? _fallbackController;
   Player? _fallbackControllerPlayer;
+  mobile_exo.AurisExoPlayer? _exoPlayer;
 
   VideoController? _fallbackControllerFor(Player? player) {
     if (player == null) return null;
@@ -139,10 +144,19 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   void initState() {
     super.initState();
     _resolvedEpTitle = widget.episodeTitle;
+    debugPrint('[PlayerEngine] MobileEmbeddedPlayer (Miniplayer) initializing with engine: ${mobile_exo.ExoPlayerConfig.useExoPlayer ? "exo (Media3)" : "media_kit (MPV)"}');
+    if (mobile_exo.ExoPlayerConfig.useExoPlayer) {
+      // Solo se crea el motor: `widget.sourceUrl` es la página del servidor, no
+      // el stream. El `open()` real lo hace `_cargarEpisodioHlsSeguro` cuando el
+      // extract resuelve la URL reproducible (con sus cabeceras).
+      _exoPlayer ??= mobile_exo.AurisExoPlayer();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final active = ref.read(activePlayerProvider);
-      ref.read(activePlayerProvider.notifier).initPlayerIfNeeded();
+      if (!mobile_exo.ExoPlayerConfig.useExoPlayer) {
+        ref.read(activePlayerProvider.notifier).initPlayerIfNeeded();
+      }
       ref.read(activePlayerProvider.notifier).setUiState(PlayerUIState.full);
       _setupPlayerListeners();
 
@@ -182,10 +196,80 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _durSubscription?.cancel();
     _completedSub?.cancel();
     _sleepTimer?.cancel();
+    // Con la reproducción cedida a `/player` el motor sigue vivo y sonando
+    // allí: pararlo aquí cortaba el audio del fullscreen. Al volver, el player
+    // grande devuelve la cesión y este widget vuelve a ser el dueño.
+    if (!PlaybackHandoff.adoptedByFullscreen) _exoPlayer?.stop();
     super.dispose();
   }
 
   void _setupPlayerListeners() {
+    if (mobile_exo.ExoPlayerConfig.useExoPlayer && _exoPlayer != null) {
+      final exo = _exoPlayer!;
+      _playSubscription?.cancel();
+      _playSubscription = exo.streams.playing.stream.listen((playing) {
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = playing;
+          if (playing) {
+            _hasLoadedFirstFrame = true;
+          }
+        });
+      });
+
+      _bufSubscription?.cancel();
+      _bufSubscription = exo.streams.buffering.stream.listen((buffering) {
+        if (!mounted) return;
+        if (_isSeeking) return;
+        setState(() => _isBuffering = buffering);
+      });
+
+      _bufferDurationSub?.cancel();
+      _bufferDurationSub = exo.streams.buffer.stream.listen((buf) {
+        if (mounted) {
+          setState(() {
+            _bufferedDuration = buf;
+          });
+        }
+      });
+
+      _posSubscription?.cancel();
+      _posSubscription = exo.streams.position.stream.listen((pos) {
+        if (!mounted) return;
+        if (_isSeeking && pos.inMilliseconds > 0) {
+          _seekTimeoutTimer?.cancel();
+          _isSeeking = false;
+          if (mounted) setState(() => _isBuffering = false);
+        }
+        setState(() {
+          if (!_isSeeking) _position = pos;
+          if (pos.inMilliseconds > 0) _hasLoadedFirstFrame = true;
+        });
+
+        if (pos.inSeconds > 0 && pos.inSeconds % 5 == 0 && _duration.inSeconds > 0) {
+          _updateHistory(pos.inMilliseconds, _duration.inMilliseconds);
+        }
+      });
+
+      _durSubscription?.cancel();
+      _durSubscription = exo.streams.duration.stream.listen((dur) {
+        if (mounted) setState(() => _duration = dur);
+      });
+
+      _completedSub?.cancel();
+      _completedSub = exo.streams.completed.stream.listen((completed) {
+        if (!mounted) return;
+        setState(() {
+          _isCompleted = completed;
+        });
+      });
+
+      // Paridad con media_kit: el mismo arranque del temporizador que oculta
+      // los controles (antes el modo exo salía sin programarlo).
+      _startHideTimer();
+      return;
+    }
+
     final active = ref.read(activePlayerProvider);
     final player = active.player;
     if (player == null) return;
@@ -290,6 +374,23 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _startHideTimer();
   }
 
+  /// Cambio a pantalla completa sin cortar nada: deja al player grande el
+  /// stream ya resuelto, sus headers, la posición real y (en exo) el motor que
+  /// está sonando, así no re-extrae la fuente ni muestra spinner.
+  void _expandToFullscreen() {
+    final String stream =
+        _lastOpenedUrl.isNotEmpty ? _lastOpenedUrl : widget.sourceUrl;
+    PlaybackHandoff.transfer(
+      streamUrl: stream,
+      headers: _lastOpenedHeaders,
+      position: _isExoEngine
+          ? (_exoPlayer?.state.position ?? _position)
+          : _position,
+      engine: _isExoEngine ? _exoPlayer : null,
+    );
+    widget.onExpand?.call();
+  }
+
   void _startHideTimer() {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(const Duration(seconds: 3), () {
@@ -304,22 +405,72 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     if (_showControls) _startHideTimer();
   }
 
+  /// Puente al motor activo: los controles de la UI deben hablar con el motor
+  /// que realmente pinta y suena (ExoPlayer con PLAYER_ENGINE=exo) y no con el
+  /// Player de media_kit, que en ese modo no reproduce nada.
+  bool get _isExoEngine =>
+      mobile_exo.ExoPlayerConfig.useExoPlayer && _exoPlayer != null;
+
+  double get _engineRate => _isExoEngine
+      ? (_exoPlayer?.state.rate ?? 1.0)
+      : (ref.read(activePlayerProvider).player?.state.rate ?? 1.0);
+
+  void _engineSeek(Duration target) {
+    if (_isExoEngine) {
+      unawaited(_exoPlayer!.seek(target));
+    } else {
+      ref.read(activePlayerProvider).player?.seek(target);
+    }
+  }
+
+  void _enginePlay() {
+    if (_isExoEngine) {
+      unawaited(_exoPlayer!.play());
+    } else {
+      ref.read(activePlayerProvider).player?.play();
+    }
+  }
+
+  void _enginePause() {
+    if (_isExoEngine) {
+      unawaited(_exoPlayer!.pause());
+    } else {
+      ref.read(activePlayerProvider).player?.pause();
+    }
+  }
+
+  void _engineSetRate(double rate) {
+    if (_isExoEngine) {
+      unawaited(_exoPlayer!.setRate(rate));
+    } else {
+      ref.read(activePlayerProvider).player?.setRate(rate);
+    }
+  }
+
   void _skipOpEd() {
     final active = ref.read(activePlayerProvider);
-    final current = active.player?.state.position ?? _position;
+    // El salto debe partir de la posición del motor activo: en exo `active`
+    // (media_kit) no reproduce y reportaría 0.
+    final Duration current = _isExoEngine
+        ? (_exoPlayer?.state.position ?? _position)
+        : (active.player?.state.position ?? _position);
+    final Duration engineDuration = _isExoEngine
+        ? (_exoPlayer?.state.duration ?? _duration)
+        : (active.player?.state.duration ?? _duration);
     final target = current + const Duration(seconds: 85);
-    active.player?.seek(target);
+    _engineSeek(target);
     _startHideTimer();
-    _updateHistory(
-      target.inMilliseconds,
-      active.player?.state.duration.inMilliseconds ?? _duration.inMilliseconds,
-    );
+    _updateHistory(target.inMilliseconds, engineDuration.inMilliseconds);
   }
 
   Future<void> _cargarEpisodioHlsSeguro(String urlStream, Map<String, String> headers) async {
     try {
       final notifier = ref.read(activePlayerProvider.notifier);
-      notifier.initPlayerIfNeeded();
+      final bool isExo = mobile_exo.ExoPlayerConfig.useExoPlayer;
+      // Con ExoPlayer el motor que suena es el Kotlin: crear (y abrir) el
+      // Player de media_kit reproduciría el stream por mpv en paralelo, con el
+      // audio saliendo del motor equivocado y el vídeo nunca pintado.
+      if (!isExo) notifier.initPlayerIfNeeded();
 
       final String seriesTitle = widget.title ?? widget.metadataTitle ?? widget.contentId;
       final hist = ref.read(playbackHistoryStateProvider.notifier).getProgress(
@@ -354,6 +505,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         effectiveHeaders['Referer'] = 'https://animethemes.moe/';
       }
 
+      // La sesión (historial, fuentes, remote) se registra igual; el motor que
+      // abre el stream lo elige la bandera PLAYER_ENGINE.
       await notifier.play(
         item: MediaItem(
           id: seriesTitle,
@@ -369,7 +522,28 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         source: widget.source,
         episodeTitle: _resolvedEpTitle ?? widget.episodeTitle,
         headers: effectiveHeaders,
+        // ExoPlayer: el stream lo abre el motor nativo justo abajo; media_kit
+        // no debe tocarlo.
+        triggerOpen: !isExo,
+        createPlayer: !isExo,
       );
+
+      _lastOpenedHeaders = effectiveHeaders;
+
+      if (isExo) {
+        _exoPlayer ??= mobile_exo.AurisExoPlayer();
+        // Listeners antes de `open()`: el motor nativo emite su primer estado
+        // (playing/buffering) en cuanto prepara el medio y no se puede perder.
+        _setupPlayerListeners();
+        await _exoPlayer!.open(
+          urlStream,
+          headers: effectiveHeaders,
+          startAt: Duration(milliseconds: shouldResume ? resumeMs : 0),
+          autoplay: true,
+        );
+        _resumeApplied = true; // el nativo ya arrancó en la posición pedida
+        return;
+      }
 
       _setupPlayerListeners();
 
@@ -438,7 +612,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       _isSeeking = true;
       _isBuffering = false; // no mostrar spinner mientras esperamos
     });
-    active.player?.seek(target);
+    _engineSeek(target);
     _seekTimeoutTimer?.cancel();
     _seekTimeoutTimer = Timer(const Duration(milliseconds: 2500), () {
       if (mounted) setState(() { _isSeeking = false; _isBuffering = false; });
@@ -447,8 +621,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   }
 
   void _showSettingsSheet() {
-    final active = ref.read(activePlayerProvider);
-    final String currentSpeedLabel = '${(active.player?.state.rate ?? 1.0)}x';
+    final String currentSpeedLabel = '${_engineRate}x';
 
     showModalBottomSheet(
       context: context,
@@ -569,7 +742,6 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   }
 
   void _showSpeedSheet() {
-    final active = ref.read(activePlayerProvider);
     final presetRows = [
       [0.25, 0.5, 0.75, 1.0, 1.25],
       [1.5, 1.75, 2.0, 2.5, 3.0],
@@ -594,7 +766,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
               ),
               child: StatefulBuilder(
                 builder: (context, setSpeedState) {
-                  final double currentRate = active.player?.state.rate ?? 1.0;
+                  final double currentRate = _engineRate;
                   return SafeArea(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -632,7 +804,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                                   return InkWell(
                                     borderRadius: BorderRadius.circular(8),
                                     onTap: () {
-                                      active.player?.setRate(r);
+                                      _engineSetRate(r);
                                       setSpeedState(() {});
                                       setState(() {});
                                       Navigator.pop(context);
@@ -730,8 +902,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             setState(() => _sleepTimerMinutes = mins);
                             if (mins > 0) {
                               _sleepTimer = Timer(Duration(minutes: mins), () {
-                                final active = ref.read(activePlayerProvider);
-                                active.player?.pause();
+                                _enginePause();
                                 if (mounted) setState(() => _sleepTimerMinutes = 0);
                               });
                             }
@@ -770,21 +941,28 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     final bool isInitialLoading = !_hasLoadedFirstFrame;
 
     return GestureDetector(
+      // Con ExoPlayer el vídeo es una PlatformView con hit-test transparente:
+      // sin un área propia, ninguno de los hijos del Stack recibe el toque y el
+      // `deferToChild` por defecto deja el player sin controles (tap y 2X mudos).
+      behavior: HitTestBehavior.opaque,
       onTap: () {
+        debugPrint('Embedded player tap received');
         if (!isInitialLoading) {
           _toggleControls();
         }
       },
       onLongPressStart: (_) {
         if (isInitialLoading) return;
-        final activePlayer = ref.read(activePlayerProvider).player;
-        if (activePlayer == null) return;
+        final mpvPlayer = ref.read(activePlayerProvider).player;
+        if (!_isExoEngine && mpvPlayer == null) return;
 
-        _wasPlayingBeforeLongPress = activePlayer.state.playing;
-        _normalPlaybackRate = activePlayer.state.rate;
-        activePlayer.setRate(2.0);
+        _wasPlayingBeforeLongPress = _isExoEngine
+            ? (_exoPlayer?.state.playing ?? false)
+            : mpvPlayer!.state.playing;
+        _normalPlaybackRate = _engineRate;
+        _engineSetRate(2.0);
         if (!_wasPlayingBeforeLongPress) {
-          activePlayer.play();
+          _enginePlay();
         }
         setState(() {
           _isLongPressSpeedActive = true;
@@ -794,11 +972,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       },
       onLongPressEnd: (_) {
         if (!_isLongPressSpeedActive) return;
-        final activePlayer = ref.read(activePlayerProvider).player;
-
-        activePlayer?.setRate(_normalPlaybackRate);
+        _engineSetRate(_normalPlaybackRate);
         if (!_wasPlayingBeforeLongPress) {
-          activePlayer?.pause();
+          _enginePause();
         }
         setState(() {
           _isLongPressSpeedActive = false;
@@ -806,11 +982,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       },
       onLongPressCancel: () {
         if (!_isLongPressSpeedActive) return;
-        final activePlayer = ref.read(activePlayerProvider).player;
-
-        activePlayer?.setRate(_normalPlaybackRate);
+        _engineSetRate(_normalPlaybackRate);
         if (!_wasPlayingBeforeLongPress) {
-          activePlayer?.pause();
+          _enginePause();
         }
         setState(() {
           _isLongPressSpeedActive = false;
@@ -820,7 +994,20 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         fit: StackFit.expand,
         children: [
           // Capa de Video real: SurfaceView exclusivo para ZILLA HLS, Textura para todo lo demás
-          if (useSurface && active.player != null)
+          if (mobile_exo.ExoPlayerConfig.useExoPlayer && _exoPlayer != null)
+            // Fondo negro del letterbox, igual que `Video(fill: Colors.black)`
+            // de media_kit: sin él las barras 16:9 dejan ver el halo del modo
+            // ambiente (o el fondo de la página) detrás del vídeo.
+            ColoredBox(
+              color: Colors.black,
+              child: RepaintBoundary(
+                child: FittedExoVideoSurface(
+                  player: _exoPlayer!,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            )
+          else if (useSurface && active.player != null)
             RepaintBoundary(
 
               child: FittedMobileVideoSurface(
@@ -967,19 +1154,18 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                                 size: 34,
                               ),
                               onPressed: () {
-                                final active = ref.read(activePlayerProvider);
                                 if (_isCompleted) {
                                   setState(() {
                                     _isCompleted = false;
                                     _position = Duration.zero;
                                     _isPlaying = true;
                                   });
-                                  active.player?.seek(Duration.zero);
-                                  active.player?.play();
+                                  _engineSeek(Duration.zero);
+                                  _enginePlay();
                                 } else if (_isPlaying) {
-                                  active.player?.pause();
+                                  _enginePause();
                                 } else {
-                                  active.player?.play();
+                                  _enginePlay();
                                 }
                                 _startHideTimer();
                               },
@@ -1142,7 +1328,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             child: BackdropFilter(
                               filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                               child: InkWell(
-                                onTap: widget.onExpand,
+                                onTap: _expandToFullscreen,
                                 borderRadius: BorderRadius.circular(20),
                                 child: Container(
                                   width: 36,

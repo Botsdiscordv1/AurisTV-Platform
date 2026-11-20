@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:auris_core/auris_core.dart';
 
-import 'auris_exo_player.dart';
+import 'auris_exo_player.dart' as mobile_exo;
 
 /// Superficie de vídeo del motor nativo (Media3 / ExoPlayer).
 ///
@@ -17,7 +17,7 @@ import 'auris_exo_player.dart';
 class ExoVideoSurface extends StatefulWidget {
   const ExoVideoSurface({super.key, required this.player});
 
-  final AurisExoPlayer player;
+  final mobile_exo.AurisExoPlayer player;
 
   @override
   State<ExoVideoSurface> createState() => _ExoVideoSurfaceState();
@@ -28,13 +28,39 @@ class _ExoVideoSurfaceState extends State<ExoVideoSurface> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        return OverflowBox(
-          minWidth: constraints.maxWidth + 2,
-          maxWidth: constraints.maxWidth + 2,
-          minHeight: constraints.maxHeight + 2,
-          maxHeight: constraints.maxHeight + 2,
-          alignment: Alignment.center,
-          child: _buildPlatformView(),
+        // Hybrid Composition (HCPP) dibuja un borde fantasma de 1 px en los
+        // cantos de la PlatformView: solo en ese caso se hincha 2 px y se
+        // recorta con `ClipRect`. Hinchar sin recortar hacía que la superficie
+        // sobresaliera fuera del Stack de controles y el degradado del tap
+        // dejara 1 px sin oscurecer arriba y abajo; recortada, el artefacto
+        // cae fuera del clip y la caja sigue midiendo exactamente el vídeo.
+        final bool hybrid = VideoSurfaceConfig.useHybridAndroidView;
+        final double bleed = hybrid ? 2.0 : 0.0;
+        final double width = constraints.maxWidth + bleed;
+        // La caja del player cae normalmente en coordenadas fraccionarias
+        // (`AspectRatio` sobre un ancho de pantalla fraccionario): el borde
+        // superior queda en un píxel entero, pero el inferior parte una fila
+        // de píxeles por la mitad. Esa fila se compone mezclando vídeo y
+        // degradado, y el oscurecido de los controles no la cubre entera: era
+        // la fuga de 1 px que quedaba abajo. Ajustando la superficie al píxel
+        // entero y pegándola arriba, la fracción sobrante queda sobre el fondo
+        // negro del letterbox y deja de verse.
+        final double rawHeight = constraints.maxHeight + bleed;
+        final double height = rawHeight.isFinite && rawHeight > 1
+            ? rawHeight.floorToDouble()
+            : rawHeight;
+        return ClipRect(
+          child: OverflowBox(
+            minWidth: width,
+            maxWidth: width,
+            minHeight: height,
+            maxHeight: height,
+            // Con HCPP el sangrado extra debe repartirse a los dos lados para
+            // tapar el borde fantasma; sin él se pega arriba para matar la
+            // fila fraccionaria del degradado inferior.
+            alignment: hybrid ? Alignment.center : Alignment.topCenter,
+            child: _buildPlatformView(),
+          ),
         );
       },
     );
@@ -90,7 +116,7 @@ class FittedExoVideoSurface extends StatefulWidget {
     this.fit = BoxFit.contain,
   });
 
-  final AurisExoPlayer player;
+  final mobile_exo.AurisExoPlayer player;
   final BoxFit fit;
 
   @override

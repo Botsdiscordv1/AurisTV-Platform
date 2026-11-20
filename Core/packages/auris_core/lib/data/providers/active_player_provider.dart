@@ -9,6 +9,17 @@ import '../../auris_core.dart';
 import 'playback_config_provider.dart';
 import 'playback_history_provider.dart';
 
+/// Engine selected via PLAYER_ENGINE environment variable.
+/// Se lee igual que en main.dart para mantener consistencia.
+///
+/// Tiene que ser `const`: en Web (dart2js/DDC) `String.fromEnvironment`
+/// ejecutado en runtime lanza `Unsupported operation` y abortaba `play()`
+/// justo después de registrar la sesión, así que el stream nunca se abría y el
+/// player se quedaba con el spinner para siempre.
+const String _kPlayerEngine =
+    String.fromEnvironment('PLAYER_ENGINE', defaultValue: 'media_kit');
+
+String _getPlayerEngine() => _kPlayerEngine;
 
 /// Provider que expone el motor de reproduccion seleccionado mediante PLAYER_ENGINE.
 /// Se inicializa una sola vez al iniciar la app y es accesible desde cualquier
@@ -329,7 +340,18 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
 
     if (createPlayer) initPlayerIfNeeded();
 
-    if (source == 'ppv' || url.contains('/embed/') || (item.source == 'ppv') || (item.detailUrl != null && item.detailUrl!.contains('/embed/'))) {
+    final String playerEngine = _getPlayerEngine();
+    final bool isExoPlayer = playerEngine == 'exo';
+    final bool isEmbedUrl = url.contains('/embed/') || 
+        (item.detailUrl != null && item.detailUrl!.contains('/embed/'));
+
+    // Cuando se detecta una URL embed y se usa ExoPlayer, no entramos en la
+    // rama PPV/embed directamente ya que ExoPlayer no puede parsear estos formatos.
+    // En su lugar, caemos por la ruta normal de reproducción de contenido.
+    // MediaKit maneja los embed URLs nativamente, así que la bandera PLAYER_ENGINE
+    // controla qué motor se usa y la UI se mantiene transparente.
+    if (source == 'ppv' || (isEmbedUrl && !isExoPlayer) || (item.source == 'ppv') || (item.detailUrl != null && item.detailUrl!.contains('/embed/'))) {
+      // Para media_kit con URLs embed, procedemos normalmente
       final effectiveUrl = url.isNotEmpty ? url : (item.detailUrl ?? '');
       final effectiveSource = source ?? (item.source.isNotEmpty ? item.source : 'ppv');
       
@@ -358,6 +380,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       }
       return;
     }
+    // Si es ExoPlayer y es un embed URL, caemos aquí para la reproducción normal    // La UI intentará usar otra fuente o el user verá el selector de fuentes
     
     final bool isSameContent = state.currentItem?.id == item.id;
     final bool isSameUrl = state.url == url;
@@ -417,6 +440,27 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
     // Solo abrimos si el URL cambió o si el motor se quedó sin medio cargado
     // (parado tras un stop): así evitamos parpadeos y errores src, pero nunca
     // dejamos una sesión "viva" sin nada que reproducir.
+    //
+    // Con ExoPlayer (PLAYER_ENGINE=exo) el stream lo abre el motor nativo que
+    // pinta la superficie; abrirlo aquí con media_kit dejaría mpv reproduciendo
+    // el audio por detrás mientras el vídeo de ExoPlayer nunca se pinta.
+    if (isExoPlayer) {
+      // El stream lo abre/pidió ya el motor nativo de la pantalla: aquí solo se
+      // registra la sesión para historial y analytics, sin tocar media_kit.
+      if (!isSameUrl || !engineAlive) {
+        _currentSessionId = DateTime.now().millisecondsSinceEpoch.toString();
+        final auth = ref.read(authProvider);
+        ref.read(userEventTrackerProvider).record(
+          userId: auth?.activeProfileId ?? auth?.id,
+          animeId: item.animeId,
+          event: 'play',
+          sectionId: item.sectionId,
+          playbackSessionId: _currentSessionId,
+        );
+      }
+      return;
+    }
+
     if (!isSameUrl || !engineAlive) {
       _currentSessionId = DateTime.now().millisecondsSinceEpoch.toString();
       

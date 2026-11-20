@@ -3,7 +3,6 @@ package com.auristv.oficial.exo
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.util.Log
-import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import io.flutter.plugin.common.StandardMessageCodec
@@ -35,13 +34,22 @@ class ExoVideoSurfaceView(
 ) : PlatformView, TextureView.SurfaceTextureListener {
 
     private val textureView = TextureView(context)
-    private var surface: Surface? = null
-    private var fixedWidth = 0
-    private var fixedHeight = 0
 
     init {
         textureView.isOpaque = true
         textureView.surfaceTextureListener = this
+        // Al volver a primer plano (watch debajo del fullscreen) la textura
+        // puede seguir viva sin que el sistema reanuncie el SurfaceTexture:
+        // se reengancha al motor al enganchar la vista a la ventana.
+        textureView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (playerId >= 0 && textureView.isAvailable) {
+                    ExoPlayerRegistry.attachTextureView(playerId, textureView)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
     }
 
     override fun onSurfaceTextureAvailable(
@@ -49,76 +57,38 @@ class ExoVideoSurfaceView(
         width: Int,
         height: Int,
     ) {
-        val newSurface = Surface(surfaceTexture)
-        surface = newSurface
         Log.i(TAG, "surface available view=$viewId player=$playerId ${width}x$height")
-        applyBufferSize(width, height)
-        if (playerId >= 0) ExoPlayerRegistry.attachSurface(playerId, newSurface)
+        // Se entrega la TextureView completa: Media3 (y el motor) ajustan el
+        // buffer al tamaño real del vídeo. Con una Surface suelta ese ajuste no
+        // ocurre y el SurfaceTexture puede quedarse en 1x1.
+        if (playerId >= 0) ExoPlayerRegistry.attachTextureView(playerId, textureView)
     }
 
     override fun onSurfaceTextureSizeChanged(
         surfaceTexture: SurfaceTexture,
         width: Int,
         height: Int,
-    ) {
-        applyBufferSize(width, height)
-    }
+    ) = Unit
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-        val current = surface
-        if (current != null && playerId >= 0) {
-            ExoPlayerRegistry.detachSurface(playerId, current)
-        }
-        surface = null
-        try {
-            current?.release()
-        } catch (t: Throwable) {
-            Log.e(TAG, "surface release", t)
+        if (playerId >= 0) {
+            ExoPlayerRegistry.detachTextureView(playerId, textureView)
         }
         return true
     }
 
     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
 
-    /**
-     * El tamaño del buffer lo fija Flutter desde el aspect ratio real del
-     * vídeo; hasta entonces se usa el tamaño de la vista.
-     */
-    private fun applyBufferSize(viewW: Int, viewH: Int) {
-        val w = if (fixedWidth > 0) fixedWidth else viewW
-        val h = if (fixedHeight > 0) fixedHeight else viewH
-        if (w <= 0 || h <= 0) return
-        try {
-            textureView.surfaceTexture?.setDefaultBufferSize(w, h)
-        } catch (t: Throwable) {
-            Log.e(TAG, "setDefaultBufferSize", t)
-        }
-    }
-
-    fun setVideoSize(width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        fixedWidth = width
-        fixedHeight = height
-        applyBufferSize(textureView.width, textureView.height)
-    }
-
     override fun getView(): View = textureView
 
     override fun dispose() {
+        if (playerId >= 0) {
+            ExoPlayerRegistry.detachTextureView(playerId, textureView)
+        }
         try {
             textureView.surfaceTextureListener = null
         } catch (t: Throwable) {
             Log.e(TAG, "dispose listener", t)
-        }
-        val current = surface
-        if (current != null && playerId >= 0) {
-            ExoPlayerRegistry.detachSurface(playerId, current)
-        }
-        surface = null
-        try {
-            current?.release()
-        } catch (t: Throwable) {
-            Log.e(TAG, "dispose surface", t)
         }
     }
 

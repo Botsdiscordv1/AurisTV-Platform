@@ -3,7 +3,7 @@ package com.auristv.oficial.exo
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.view.Surface
+import android.view.TextureView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -14,12 +14,16 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Motor de reproducción nativo Android (Media3 / ExoPlayer) para Móvil.
@@ -45,8 +49,8 @@ class ExoPlayerEngine(
     private val main = Handler(Looper.getMainLooper())
 
     private var player: ExoPlayer? = null
-    private var httpDataSourceFactory: DefaultHttpDataSource.Factory? = null
-    private var surface: Surface? = null
+    private var httpDataSourceFactory: OkHttpDataSource.Factory? = null
+    private var textureView: TextureView? = null
 
     private var videoWidth = 0
     private var videoHeight = 0
@@ -56,20 +60,44 @@ class ExoPlayerEngine(
     /** El motor no se crea hasta que Dart hace `create`; las vistas pueden llegar antes. */
     fun create(): Unit = onMain {
         if (player != null) return@onMain
-        val factory = DefaultHttpDataSource.Factory()
+        // OkHttp en lugar de HttpURLConnection: mantiene el pool de conexiones
+        // vivo entre segmentos HLS (keep-alive + HTTP/2 cuando el CDN lo
+        // soporta) y evita el handshake TLS por segmento, que es lo que hacía
+        // que el cargador llegara tarde al siguiente fragmento.
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .build()
+        // `setUserAgent` es el UA por defecto: los headers que manda Dart en
+        // cada `open` siguen teniendo prioridad.
+        val factory = OkHttpDataSource.Factory(client)
             .setUserAgent(DEFAULT_USER_AGENT)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-            .setAllowCrossProtocolRedirects(true)
         httpDataSourceFactory = factory
 
+        // Colchón por delante del playhead: es lo que hace que Media3 siga
+        // pidiendo segmentos HLS al servidor mientras el vídeo suena (paridad
+        // con `demuxer-readahead-secs 30` / `demuxer-max-bytes` de mpv).
+        // `minBufferMs` es el objetivo real de precarga: con 15 s el cargador
+        // se paraba tras uno o dos segmentos y la reproducción llegaba a
+        // esperar la descarga del siguiente.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
+                /* minBufferMs = */ 30_000,
                 /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
             )
+            // El objetivo en tiempo manda sobre el tope en bytes: sin esto un
+            // HLS de bitrate alto deja de precargar al llenar el allocator y
+            // vuelve a esperar al siguiente segmento.
+            .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
+            // Conserva 30 s hacia atrás desde el keyframe anterior, así un
+            // retroceso corto no vuelve a descargar segmentos.
+            .setBackBuffer(30_000, true)
             .build()
 
         val p = ExoPlayer.Builder(context)
@@ -91,7 +119,7 @@ class ExoPlayerEngine(
         p.setWakeMode(C.WAKE_MODE_NETWORK)
 
         player = p
-        surface?.let { p.setVideoSurface(it) }
+        textureView?.let { p.setVideoTextureView(it) }
         emit()
     }
 
@@ -104,10 +132,20 @@ class ExoPlayerEngine(
         val p = player ?: run { create(); player } ?: return@onMain
         val base = httpDataSourceFactory ?: return@onMain
         val withHeaders = base.setDefaultRequestProperties(headers)
-        // Cada apertura reconstruye la factoría: los headers (Referer, Cookie,
-        // User-Agent) cambian por episodio y servidor.
+        val mediaItem = if (url.contains(".m3u8", ignoreCase = true)) {
+            MediaItem.Builder()
+                .setUri(url)
+                .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                .build()
+        } else {
+            MediaItem.fromUri(url)
+        }
         p.setMediaSource(
-            DefaultMediaSourceFactory(withHeaders).createMediaSource(MediaItem.fromUri(url)),
+            DefaultMediaSourceFactory(withHeaders)
+                // Un corte de red puntual en un segmento no debe tumbar la
+                // reproducción: más reintentos por carga que el default (3).
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+                .createMediaSource(mediaItem),
         )
         errorMessage = null
         cueText = ""
@@ -172,7 +210,7 @@ class ExoPlayerEngine(
         player?.removeListener(this)
         player?.release()
         player = null
-        surface = null
+        textureView = null
         try {
             channel.setMethodCallHandler(null)
         } catch (_: Throwable) {
@@ -183,17 +221,35 @@ class ExoPlayerEngine(
     // Superficie de vídeo (la comparte la PlatformView de cada vista)
     // ---------------------------------------------------------------------
 
-    fun attachSurface(newSurface: Surface) {
-        surface = newSurface
-        player?.setVideoSurface(newSurface)
+    /**
+     * Se entrega la `TextureView` (no la `Surface` cruda): así Media3 fija el
+     * tamaño del `SurfaceTexture` con el `VideoSize` real del stream. Con una
+     * `Surface` suelta el buffer puede quedarse en 1x1 o en el tamaño de la
+     * vista y el vídeo nunca se pinta (aunque el audio suene).
+     */
+    fun attachTextureView(view: TextureView) {
+        textureView = view
+        player?.setVideoTextureView(view)
         emit()
     }
 
-    /** Solo suelta la superficie si sigue siendo la activa (vista vieja vs nueva). */
-    fun detachSurface(target: Surface?) {
-        if (target != null && surface !== target) return
-        surface = null
-        player?.setVideoSurface(null)
+    /**
+     * Solo suelta la superficie si sigue siendo la activa (vista vieja vs nueva).
+     *
+     * Si otra vista del mismo motor sigue en pantalla — el watch embebido debajo
+     * del fullscreen al volver atrás — se le devuelve el render en lugar de
+     * dejar el motor sin superficie (eso dejaba el watch en negro).
+     */
+    fun detachTextureView(target: TextureView?) {
+        if (target != null && textureView !== target) return
+        val fallback = ExoPlayerRegistry.otherAttachedTextureView(playerId, target)
+        if (fallback != null) {
+            textureView = fallback
+            player?.setVideoTextureView(fallback)
+            return
+        }
+        textureView = null
+        player?.setVideoTextureView(null)
     }
 
     // ---------------------------------------------------------------------
@@ -214,7 +270,20 @@ class ExoPlayerEngine(
             videoSize.width
         }
         videoHeight = videoSize.height
-        emit()
+        // El SurfaceTexture arranca con un buffer por defecto (1x1) cuando se
+        // crea antes que el stream; sin este ajuste el vídeo decodifica a un
+        // buffer diminuto y nunca se pinta aunque el audio suene.
+        val w = videoSize.width
+        val h = videoSize.height
+        onMain {
+            if (w > 0 && h > 0) {
+                try {
+                    textureView?.surfaceTexture?.setDefaultBufferSize(w, h)
+                } catch (_: Throwable) {
+                }
+            }
+            emit()
+        }
     }
 
     override fun onTracksChanged(tracks: Tracks) = emit()
@@ -348,31 +417,44 @@ class ExoPlayerEngine(
 object ExoPlayerRegistry {
 
     private val engines = mutableMapOf<Int, ExoPlayerEngine>()
-    private val pendingSurfaces = mutableMapOf<Int, Surface>()
+    private val pendingTextures = mutableMapOf<Int, TextureView>()
+
+    /** Vistas vivas por motor: al soltar la del fullscreen se devuelve el render. */
+    private val textureViews = mutableMapOf<Int, MutableList<TextureView>>()
 
     fun create(context: Context, playerId: Int, messenger: BinaryMessenger): ExoPlayerEngine {
         engines.remove(playerId)?.dispose()
         val engine = ExoPlayerEngine(context, playerId, messenger)
         engines[playerId] = engine
         engine.create()
-        pendingSurfaces.remove(playerId)?.let { engine.attachSurface(it) }
+        pendingTextures.remove(playerId)?.let { engine.attachTextureView(it) }
         return engine
     }
 
     fun get(playerId: Int): ExoPlayerEngine? = engines[playerId]
 
-    fun attachSurface(playerId: Int, surface: Surface) {
+    fun attachTextureView(playerId: Int, view: TextureView) {
+        val list = textureViews.getOrPut(playerId) { mutableListOf() }
+        if (!list.contains(view)) list.add(view)
         val engine = engines[playerId]
-        if (engine != null) engine.attachSurface(surface) else pendingSurfaces[playerId] = surface
+        if (engine != null) engine.attachTextureView(view) else pendingTextures[playerId] = view
     }
 
-    fun detachSurface(playerId: Int, surface: Surface) {
-        engines[playerId]?.detachSurface(surface)
-        if (pendingSurfaces[playerId] === surface) pendingSurfaces.remove(playerId)
+    fun detachTextureView(playerId: Int, view: TextureView) {
+        textureViews[playerId]?.remove(view)
+        engines[playerId]?.detachTextureView(view)
+        if (pendingTextures[playerId] === view) pendingTextures.remove(playerId)
+    }
+
+    /** Otra vista del mismo motor todavía en pantalla y con textura disponible. */
+    fun otherAttachedTextureView(playerId: Int, excluding: TextureView?): TextureView? {
+        val list = textureViews[playerId] ?: return null
+        return list.lastOrNull { it !== excluding && it.isAttachedToWindow && it.isAvailable }
     }
 
     fun dispose(playerId: Int) {
         engines.remove(playerId)?.dispose()
-        pendingSurfaces.remove(playerId)
+        pendingTextures.remove(playerId)
+        textureViews.remove(playerId)
     }
 }

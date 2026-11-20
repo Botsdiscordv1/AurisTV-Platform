@@ -89,5 +89,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-datasource:$media3Version")
+    // DataSource sobre OkHttp: reutiliza una conexión TLS por segmento HLS en
+    // vez de abrir un socket nuevo con DefaultHttpDataSource (HttpURLConnection).
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
 }

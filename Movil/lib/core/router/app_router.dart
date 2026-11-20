@@ -391,6 +391,20 @@ final GoRouter appRouter = GoRouter(
             }
           } catch (_) {}
         }
+        // Stream ya resuelto en el watch embebido: el cambio a pantalla completa
+        // lo reutiliza tal cual (sin re-extraer la fuente ni mostrar spinner).
+        final initialStreamUrl = state.uri.queryParameters['stream'];
+        Map<String, String>? initialStreamHeaders;
+        final streamHeadersRaw = state.uri.queryParameters['streamHeaders'];
+        if (streamHeadersRaw != null && streamHeadersRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(streamHeadersRaw);
+            if (decoded is Map) {
+              initialStreamHeaders =
+                  decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+            }
+          } catch (_) {}
+        }
         // Cast elegido en la ficha: el player lo dispara al resolver el stream.
         final castTargetId = state.uri.queryParameters['castTarget'];
         
@@ -429,6 +443,8 @@ final GoRouter appRouter = GoRouter(
               skipResume: skipResume,
               isLive: isLive,
               initialHeaders: initialHeaders,
+              initialStreamUrl: initialStreamUrl,
+              initialStreamHeaders: initialStreamHeaders,
               kind: kind,
               year: year,
               castTargetId: castTargetId,

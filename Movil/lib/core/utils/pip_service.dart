@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import '../config/player_config.dart';
 
 class PipService {
   static const MethodChannel _channel = MethodChannel('auristv/pip');
@@ -68,6 +69,7 @@ class PipService {
         debugPrint('[PiP] Acción de control nativo recibida: $action');
         onPipActionNotifier.value = action;
       } else if (call.method == 'prepareForPip') {
+        debugPrint('[PlayerEngine] PiP entering with engine: ${kSelectedPlayerEngine == "exo" ? "exo (Media3)" : "media_kit (MPV)"}');
         _recordPrePipOrientation();
         _entryConfirmed = false;
         _exitRevertTimer?.cancel();

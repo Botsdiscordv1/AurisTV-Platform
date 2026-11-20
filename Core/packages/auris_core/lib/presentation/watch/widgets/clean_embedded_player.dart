@@ -1334,7 +1334,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                               _toggleMute();
                                                               _startHideTimer();
                                                             },
-                                                            tooltip: _volume == 0 ? 'Activar sonido (m)' : 'Silenciar (m)',
+                                                            tooltip: _volume == 0 ? 'Activar sonido (M)' : 'Silenciar (M)',
                                                           ),
 
                                                           // Slider de volumen horizontal con ancho animado y Fade In/Out
@@ -1626,7 +1626,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                               size: 23,
                                             ),
                                             onPressed: widget.onTheaterModeToggle,
-                                            tooltip: widget.isTheaterMode ? 'Restaurar tamaño (t)' : 'Modo cine (t)',
+                                            tooltip: widget.isTheaterMode ? 'Restaurar tamaño (T)' : 'Modo cine (T)',
                                           ),
                                           const SizedBox(width: 2),
                                         ],
@@ -1645,7 +1645,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                             size: 23,
                                           ),
                                           onPressed: widget.onExpandPressed,
-                                          tooltip: 'Pantalla completa (f)',
+                                          tooltip: 'Pantalla completa (F)',
                                         ),
                                       ],
                                     ),

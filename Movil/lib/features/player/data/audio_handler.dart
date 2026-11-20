@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../exo/auris_exo_player.dart';
+
 late final AurisAudioHandler audioHandler;
 
 /// Handler de `audio_service` que expone el player de media_kit como notificación
@@ -15,6 +17,13 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration>? _durSub;
+
+  // Modo nativo (ExoPlayer): mismos controles, estado tomado del motor Kotlin.
+  AurisExoPlayer? _exo;
+  StreamSubscription<bool>? _exoPlayingSub;
+  StreamSubscription<Duration>? _exoPosSub;
+  StreamSubscription<Duration>? _exoDurSub;
+  StreamSubscription<Duration>? _exoBufSub;
 
   // Modo remoto (cast).
   bool _remote = false;
@@ -51,6 +60,40 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
     });
 
     _updateLocal(playing: player.state.playing, position: player.state.position);
+  }
+
+  /// Conecta el handler al motor nativo (ExoPlayer). Expone la misma
+  /// notificación media (shade, lock screen, Bluetooth) que la rama media_kit.
+  void attachExo(
+    AurisExoPlayer player, {
+    required String title,
+    String? artist,
+    String? artUri,
+  }) {
+    detach();
+    _exo = player;
+    _remote = false;
+
+    mediaItem.add(MediaItem(
+      id: title,
+      title: title,
+      artist: artist,
+      artUri: (artUri != null && artUri.isNotEmpty) ? Uri.tryParse(artUri) : null,
+      duration: player.state.duration,
+    ));
+
+    _exoPlayingSub =
+        player.streams.playing.stream.listen((playing) => _updateExo(playing: playing));
+    _exoPosSub =
+        player.streams.position.stream.listen((pos) => _updateExo(position: pos));
+    _exoBufSub =
+        player.streams.buffer.stream.listen((buf) => _updateExo(buffered: buf));
+    _exoDurSub = player.streams.duration.stream.listen((dur) {
+      final mi = mediaItem.value;
+      if (mi != null && mi.duration != dur) mediaItem.add(mi.copyWith(duration: dur));
+    });
+
+    _updateExo(playing: player.state.playing, position: player.state.position);
   }
 
   /// Conecta el handler a una sesión de cast: el estado viene de fuera y los
@@ -109,6 +152,15 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
     _posSub = null;
     _durSub = null;
     _player = null;
+    _exoPlayingSub?.cancel();
+    _exoPosSub?.cancel();
+    _exoDurSub?.cancel();
+    _exoBufSub?.cancel();
+    _exoPlayingSub = null;
+    _exoPosSub = null;
+    _exoDurSub = null;
+    _exoBufSub = null;
+    _exo = null;
     _remote = false;
     _remotePlay = null;
     _remotePause = null;
@@ -121,34 +173,40 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
   void _updateLocal({bool? playing, Duration? position}) {
     final p = _player;
     if (p == null) return;
-    final isPlaying = playing ?? p.state.playing;
-    playbackState.add(PlaybackState(
-      controls: const [
-        MediaControl.rewind,
-        MediaControl.play,
-        MediaControl.fastForward,
-        MediaControl.stop,
-      ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekForward,
-        MediaAction.seekBackward,
-        MediaAction.play,
-        MediaAction.pause,
-        MediaAction.stop,
-      },
-      androidCompactActionIndices: const [0, 1, 2],
-      processingState: isPlaying
-          ? AudioProcessingState.ready
-          : AudioProcessingState.ready,
-      playing: isPlaying,
-      updatePosition: position ?? p.state.position,
-      bufferedPosition: p.state.buffer,
+    _emitPlaybackState(
+      playing: playing ?? p.state.playing,
+      position: position ?? p.state.position,
+      buffered: p.state.buffer,
       speed: p.state.rate,
-    ));
+    );
+  }
+
+  void _updateExo({bool? playing, Duration? position, Duration? buffered}) {
+    final p = _exo;
+    if (p == null) return;
+    _emitPlaybackState(
+      playing: playing ?? p.state.playing,
+      position: position ?? p.state.position,
+      buffered: buffered ?? p.state.buffer,
+      speed: p.state.rate,
+    );
   }
 
   void _updateRemote() {
+    _emitPlaybackState(
+      playing: _remotePlaying,
+      position: _remotePosition,
+      buffered: _remotePosition,
+      speed: 1.0,
+    );
+  }
+
+  void _emitPlaybackState({
+    required bool playing,
+    required Duration position,
+    required Duration buffered,
+    required double speed,
+  }) {
     playbackState.add(PlaybackState(
       controls: const [
         MediaControl.rewind,
@@ -165,13 +223,11 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
         MediaAction.stop,
       },
       androidCompactActionIndices: const [0, 1, 2],
-      processingState: _remotePlaying
-          ? AudioProcessingState.ready
-          : AudioProcessingState.ready,
-      playing: _remotePlaying,
-      updatePosition: _remotePosition,
-      bufferedPosition: _remotePosition,
-      speed: 1.0,
+      processingState: AudioProcessingState.ready,
+      playing: playing,
+      updatePosition: position,
+      bufferedPosition: buffered,
+      speed: speed,
     ));
   }
 
@@ -179,6 +235,10 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> play() async {
     if (_remote) {
       await _remotePlay?.call();
+      return;
+    }
+    if (_exo != null) {
+      await _exo!.play();
       return;
     }
     await _player?.play();
@@ -190,6 +250,10 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
       await _remotePause?.call();
       return;
     }
+    if (_exo != null) {
+      await _exo!.pause();
+      return;
+    }
     await _player?.pause();
   }
 
@@ -199,6 +263,10 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
       await _remoteSeek?.call(position);
       return;
     }
+    if (_exo != null) {
+      await _exo!.seek(position);
+      return;
+    }
     await _player?.seek(position);
   }
 
@@ -206,6 +274,11 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> stop() async {
     if (_remote) {
       await _remoteStop?.call();
+      return;
+    }
+    if (_exo != null) {
+      await _exo!.stop();
+      await super.stop();
       return;
     }
     await _player?.stop();
@@ -219,6 +292,12 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
       await _remoteSeek?.call(target < Duration.zero ? Duration.zero : target);
       return;
     }
+    final exo = _exo;
+    if (exo != null) {
+      final target = exo.state.position - const Duration(seconds: 10);
+      await exo.seek(target < Duration.zero ? Duration.zero : target);
+      return;
+    }
     final p = _player;
     if (p == null) return;
     final target = p.state.position - const Duration(seconds: 10);
@@ -229,6 +308,11 @@ class AurisAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> fastForward() async {
     if (_remote) {
       await _remoteSeek?.call(_remotePosition + const Duration(seconds: 10));
+      return;
+    }
+    final exo = _exo;
+    if (exo != null) {
+      await exo.seek(exo.state.position + const Duration(seconds: 10));
       return;
     }
     final p = _player;
