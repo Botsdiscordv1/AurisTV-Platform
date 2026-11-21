@@ -46,6 +46,8 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
     this.onBack,
     this.onEpisodeSelected,
     this.onServerSelected,
+    this.isLive = false,
+    this.initialHeaders,
   });
 
   final String contentId;
@@ -93,6 +95,13 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   /// Servidor elegido en la hoja de servidores del embed (el watch navega).
   final ValueChanged<SearchResult>? onServerSelected;
 
+  /// Directo (canales M3U): no escribe historial ni propone reanudar.
+  final bool isLive;
+
+  /// Cabeceras que exige el CDN del stream directo (p. ej. el `Referer` de
+  /// un evento lacancha). Se suman a las que devuelve el extractor.
+  final Map<String, String>? initialHeaders;
+
   @override
   ConsumerState<MobileEmbeddedPlayer> createState() =>
       _MobileEmbeddedPlayerState();
@@ -134,6 +143,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   bool _resumeApplied = false;
 
   bool _isSeeking = false;
+  bool _isTimelineTouched = false;
   Timer? _seekTimeoutTimer;
 
   int _sleepTimerMinutes = 0;
@@ -774,7 +784,12 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         widget.season ?? 1,
         widget.episode ?? '1',
       );
-      final int resumeMs = widget.startPosition ?? (hist?.positionInMilliseconds ?? 0);
+      // Directos y tráilers arrancan siempre en vivo/desde cero: no heredan la
+      // posición guardada de una sesión anterior.
+      final bool canResume = !widget.isLive && widget.episode != 'Trailer';
+      final int resumeMs = !canResume
+          ? 0
+          : (widget.startPosition ?? (hist?.positionInMilliseconds ?? 0));
       final bool shouldResume = resumeMs > 3000 && !(hist?.isCompleted ?? false);
 
       // Bug 1 fix: guardamos la posición pendiente ANTES de llamar a play().
@@ -851,7 +866,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   }
 
   void _updateHistory(int posMs, int durMs) {
-    if (posMs <= 0 || durMs <= 0) return;
+    if (widget.isLive || widget.episode == 'Trailer' || posMs <= 0 || durMs <= 0) {
+      return;
+    }
     final String seriesTitle = widget.title ?? widget.metadataTitle ?? widget.contentId;
     // Leer todas las fuentes activas descubiertas por ContentScreen para este título.
     // Así el historial preserva la lista completa y "Continuar Viendo" puede
@@ -1536,27 +1553,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                     ),
                   ),
 
-                  // Gradiente Sombrío Inferior (YouTube ytp-gradient-bottom)
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: 98,
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [
-                            Color(0xB3000000), // rgba(0,0,0, 0.70)
-                            Color(0x59000000), // rgba(0,0,0, 0.35)
-                            Colors.transparent,
-                          ],
-                          stops: [0.0, 0.6, 1.0],
-                        ),
-                      ),
-                    ),
-                  ),
+
 
                   // Botones Centrales: Retroceder 10s, Play/Pausa, Adelantar 10s
                   Center(
@@ -1565,8 +1562,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       children: [
                         // Bezel Izquierdo (-10s)
                         Container(
-                          width: 40,
-                          height: 40,
+                          width: 48,
+                          height: 48,
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.35),
                             shape: BoxShape.circle,
@@ -1574,13 +1571,13 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                           child: Center(
                             child: IconButton(
                               padding: EdgeInsets.zero,
-                              iconSize: 22,
-                              icon: AurisIcon(AurisIcons.backward10Seconds, color: Colors.white, size: 22),
+                              iconSize: 26,
+                              icon: AurisIcon(AurisIcons.backward10Seconds, color: Colors.white, size: 26),
                               onPressed: _rewind10,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 36),
                         // Bezel Central (YouTube Bezel Overlay)
                         Container(
                           width: 58,
@@ -1619,11 +1616,11 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 36),
                         // Bezel Derecho (+10s)
                         Container(
-                          width: 40,
-                          height: 40,
+                          width: 48,
+                          height: 48,
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.35),
                             shape: BoxShape.circle,
@@ -1631,8 +1628,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                           child: Center(
                             child: IconButton(
                               padding: EdgeInsets.zero,
-                              iconSize: 22,
-                              icon: AurisIcon(AurisIcons.forward10Seconds, color: Colors.white, size: 22),
+                              iconSize: 26,
+                              icon: AurisIcon(AurisIcons.forward10Seconds, color: Colors.white, size: 26),
                               onPressed: _fastForward10,
                             ),
                           ),
@@ -1649,7 +1646,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
+                            icon: AurisIcon(AurisIcons.chevronDown, color: Colors.white, size: 24),
                             onPressed: widget.onBack,
                           ),
                           if (widget.isFullscreen) ...[
@@ -1675,11 +1672,6 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                           // Botón MiniPlayer / Picture-in-Picture voluntario
                           if (!widget.isFullscreen) ...[
                             IconButton(
-                              style: IconButton.styleFrom(
-                                padding: const EdgeInsets.all(6),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
                               icon: AurisIcon(AurisIcons.toPip, color: Colors.white, size: 22),
                               tooltip: 'Minimizar',
                               onPressed: widget.onMinimize,
@@ -1687,21 +1679,11 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             const SizedBox(width: 2),
                           ],
                           IconButton(
-                            style: IconButton.styleFrom(
-                              padding: const EdgeInsets.all(6),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
                             icon: AurisIcon(AurisIcons.cast, color: Colors.white, size: 22),
                             onPressed: widget.onCast,
                           ),
                           const SizedBox(width: 2),
                           IconButton(
-                            style: IconButton.styleFrom(
-                              padding: const EdgeInsets.all(6),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
                             icon: AurisIcon(AurisIcons.settings, color: Colors.white, size: 22),
                             onPressed: _showSettingsSheet,
                           ),
@@ -1711,61 +1693,69 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
                     // Acciones Inferiores Derecha: Cápsula "Saltar OP/ED" + Botón Circular de Pantalla Completa
                     Positioned(
-                      right: 12,
-                      bottom: 30,
+                      right: widget.isFullscreen ? 16 : 12,
+                      bottom: widget.isFullscreen ? 90 : 22,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          // Cápsula "Saltar OP/ED" (YouTube Delhi Pill con Frosted Glass) - solo en episodios regulares
+                          // Cápsula "Saltar OP/ED" (adaptable: compacto en móvil, completo en tablet/fullscreen)
                           if (!isTheme) ...[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(20),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                                child: InkWell(
-                                  onTap: _skipOpEd,
+                            Builder(
+                              builder: (context) {
+                                final bool isLargeScreen = widget.isFullscreen || MediaQuery.of(context).size.width >= 600;
+                                return ClipRRect(
                                   borderRadius: BorderRadius.circular(20),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.30),
+                                  child: BackdropFilter(
+                                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                                    child: InkWell(
+                                      onTap: _skipOpEd,
                                       borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(
-                                        color: Colors.white.withValues(alpha: 0.12),
-                                        width: 0.5,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AurisIcon(
-                                          AurisIcons.fastForward,
-                                          color: Colors.white,
-                                          size: 14,
+                                      child: Container(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: isLargeScreen ? 14 : 10,
+                                          vertical: 7,
                                         ),
-                                        const SizedBox(width: 6),
-                                        const Text(
-                                          'Saltar OP/ED',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 0.2,
-                                            shadows: [
-                                              Shadow(
-                                                offset: Offset(0, 0),
-                                                blurRadius: 2,
-                                                color: Colors.black54,
-                                              ),
-                                            ],
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.30),
+                                          borderRadius: BorderRadius.circular(20),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(alpha: 0.12),
+                                            width: 0.5,
                                           ),
                                         ),
-                                      ],
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            AurisIcon(
+                                              AurisIcons.fastForward,
+                                              color: Colors.white,
+                                              size: 14,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              isLargeScreen ? 'Saltar OP/ED' : 'OP/ED',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                letterSpacing: 0.2,
+                                                shadows: [
+                                                  Shadow(
+                                                    offset: Offset(0, 0),
+                                                    blurRadius: 2,
+                                                    color: Colors.black54,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
+                                );
+                              },
                             ),
                             const SizedBox(width: 8),
                           ],
@@ -1805,60 +1795,148 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       ),
                     ),
 
-                    // Barra Inferior: Tiempo y Slider de Progreso Pegados al Borde
+                    // Barra Inferior: Slider (con márgenes en fullscreen, borde a borde en normal)
                     Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(left: 12, bottom: 0),
-                            child: Text(
-                              '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
-                              style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                      left: widget.isFullscreen ? 16 : 0,
+                      right: widget.isFullscreen ? 16 : 0,
+                      bottom: widget.isFullscreen ? 70 : 0,
+                      child: Listener(
+                        onPointerDown: (_) => setState(() => _isTimelineTouched = true),
+                        onPointerUp: (_) => setState(() => _isTimelineTouched = false),
+                        onPointerCancel: (_) => setState(() => _isTimelineTouched = false),
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: _isTimelineTouched ? 4.5 : 3.0,
+                            trackShape: _YouTubeSliderTrackShape(
+                              bufferValue: _duration.inMilliseconds > 0
+                                  ? (_bufferedDuration.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+                                  : 0.0,
+                              isTouched: _isTimelineTouched,
                             ),
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                            thumbColor: AurisPalette.brand,
+                            overlayColor: AurisPalette.brand.withValues(alpha: 0.2),
                           ),
-                          SliderTheme(
-                            data: SliderThemeData(
-                              trackHeight: 4.5,
-                              trackShape: _YouTubeSliderTrackShape(
-                                bufferValue: _duration.inMilliseconds > 0
-                                    ? (_bufferedDuration.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
-                                    : 0.0,
-                              ),
-                              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
-                              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                              thumbColor: AurisPalette.brand,
-                              overlayColor: AurisPalette.brand.withValues(alpha: 0.2),
-                            ),
-                            child: Slider(
-                              value: _position.inSeconds.toDouble().clamp(0, (_duration.inSeconds > 0 ? _duration.inSeconds : 1).toDouble()),
-                              max: (_duration.inSeconds > 0 ? _duration.inSeconds : 1).toDouble(),
-                              onChangeStart: (_) {
-                                // Iniciar modo seek: silencia el buffering listener durante el arrastre
-                                setState(() => _isSeeking = true);
-                                _seekTimeoutTimer?.cancel();
-                              },
-                              onChanged: (value) {
-                                // Solo actualizar UI (preview optimista), sin llamar seek()
-                                final target = Duration(seconds: value.toInt());
-                                setState(() => _position = target);
-                                _startHideTimer();
-                              },
-                              onChangeEnd: (value) {
-                                // Seek real solo al soltar el slider
-                                final target = Duration(seconds: value.toInt());
-                                final active = ref.read(activePlayerProvider);
-                                _performSeek(active, target);
-                              },
-                            ),
+                          child: Slider(
+                            padding: EdgeInsets.zero,
+                            value: _position.inSeconds.toDouble().clamp(0, (_duration.inSeconds > 0 ? _duration.inSeconds : 1).toDouble()),
+                            max: (_duration.inSeconds > 0 ? _duration.inSeconds : 1).toDouble(),
+                            onChangeStart: (_) {
+                              setState(() {
+                                _isSeeking = true;
+                                _isTimelineTouched = true;
+                              });
+                              _seekTimeoutTimer?.cancel();
+                            },
+                            onChanged: (value) {
+                              final target = Duration(seconds: value.toInt());
+                              setState(() => _position = target);
+                              _startHideTimer();
+                            },
+                            onChangeEnd: (value) {
+                              final target = Duration(seconds: value.toInt());
+                              final active = ref.read(activePlayerProvider);
+                              setState(() => _isTimelineTouched = false);
+                              _performSeek(active, target);
+                            },
                           ),
-                        ],
+                        ),
                       ),
                     ),
+
+                    // Cápsula de Duración en la esquina inferior izquierda
+                    Positioned(
+                      left: widget.isFullscreen ? 16 : 12,
+                      bottom: widget.isFullscreen ? 90 : 22,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.30),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.12),
+                                width: 0.5,
+                              ),
+                            ),
+                            child: Text(
+                              '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                shadows: [
+                                  Shadow(
+                                    offset: Offset(0, 0),
+                                    blurRadius: 2,
+                                    color: Colors.black54,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Cápsula de Accesos Rápidos (Servidores, Idioma, Episodios) - A la izquierda en Fullscreen
+                    if (widget.isFullscreen)
+                      Positioned(
+                        left: 16,
+                        bottom: 12,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.30),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                  width: 0.5,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
+                                    onTap: _openServerSheet,
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: AurisIcon(AurisIcons.server, color: Colors.white, size: 20),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  InkWell(
+                                    onTap: _openAudioSheet,
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: AurisIcon(AurisIcons.volumeHigh, color: Colors.white, size: 20),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  InkWell(
+                                    onTap: _openEpisodesSheet,
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: AurisIcon(AurisIcons.episodes, color: Colors.white, size: 20),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1928,9 +2006,12 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       final String resolvedUrl = extractRes.url.isNotEmpty
           ? extractRes.url
           : (extractRes.tracks.firstOrNull?.url ?? '');
-      final Map<String, String> resolvedHeaders = extractRes.headers.isNotEmpty
-          ? extractRes.headers
-          : (extractRes.tracks.firstOrNull?.headers ?? const {});
+      final Map<String, String> resolvedHeaders = {
+        ...(extractRes.headers.isNotEmpty
+            ? extractRes.headers
+            : (extractRes.tracks.firstOrNull?.headers ?? const {})),
+        ...?widget.initialHeaders,
+      };
 
       if (resolvedUrl.isNotEmpty && _lastOpenedUrl != resolvedUrl) {
         _lastOpenedUrl = resolvedUrl;
@@ -2002,9 +2083,13 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 }
 
 class _YouTubeSliderTrackShape extends SliderTrackShape with BaseSliderTrackShape {
-  const _YouTubeSliderTrackShape({required this.bufferValue});
+  const _YouTubeSliderTrackShape({
+    required this.bufferValue,
+    required this.isTouched,
+  });
 
   final double bufferValue;
+  final bool isTouched;
 
   @override
   void paint(
@@ -2028,18 +2113,18 @@ class _YouTubeSliderTrackShape extends SliderTrackShape with BaseSliderTrackShap
     );
 
     final Paint basePaint = Paint()
-      ..color = const Color(0xFF282828).withValues(alpha: 0.60)
+      ..color = const Color(0xFF757575).withValues(alpha: 0.60)
       ..style = PaintingStyle.fill;
 
     final Paint bufferPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.40)
+      ..color = Colors.white.withValues(alpha: 0.60)
       ..style = PaintingStyle.fill;
 
     final Paint activePaint = Paint()
       ..color = AurisPalette.brand
       ..style = PaintingStyle.fill;
 
-    const double trackHeight = 4.5;
+    final double trackHeight = isTouched ? 4.5 : 3.0;
     final double verticalCenter = trackRect.center.dy;
     final Rect rect = Rect.fromLTRB(
       trackRect.left,
@@ -2048,7 +2133,7 @@ class _YouTubeSliderTrackShape extends SliderTrackShape with BaseSliderTrackShap
       verticalCenter + trackHeight / 2,
     );
 
-    const Radius radius = Radius.circular(2.25);
+    final Radius radius = Radius.circular(trackHeight / 2);
 
     // 1. Fondo Inactivo
     context.canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), basePaint);

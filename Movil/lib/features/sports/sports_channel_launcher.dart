@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:auris_core/auris_core.dart';
 
@@ -13,10 +14,11 @@ const String _kBrowserUa =
 /// Implementación de [sportsChannelLauncherProvider] para Android (Móvil).
 ///
 /// - Evento lacancha (`embed_url`): resuelve el m3u8 con un WebView oculto y
-///   lo abre en media_kit (`isLive`, headers con el Referer del embed).
+///   lo abre en el watch embebido (`isLive`, headers con el Referer del embed).
 /// - Evento con stream directo (backend 3003, `url` ya jugable): lo abre
-///   directo.
-/// - Si la resolución falla, cae al reproductor embed (`source=ppv`).
+///   directo en el watch.
+/// - Si el embed no se puede resolver, se abre en el navegador: el embed del
+///   watch solo reproduce streams (`<video>`/HLS), no páginas HTML.
 void launchSportsChannel(BuildContext context, ContentSports event, Map<String, dynamic> channel) {
   final embedUrl = channel['embed_url']?.toString().trim() ?? '';
   final directUrl = channel['url']?.toString().trim() ?? '';
@@ -26,7 +28,7 @@ void launchSportsChannel(BuildContext context, ContentSports event, Map<String, 
     return;
   }
   if (directUrl.isNotEmpty) {
-    _openPlayer(context, event, url: directUrl, source: '', headers: null);
+    _openWatch(context, event, url: directUrl, headers: null);
     return;
   }
   debugPrint('[sportsLauncher] canal sin URL reproducible: ${channel['name']}');
@@ -34,33 +36,40 @@ void launchSportsChannel(BuildContext context, ContentSports event, Map<String, 
 
 Future<void> _playResolved(BuildContext context, ContentSports event, String embedUrl) async {
   final resolved = await resolveLacanchaStream(context, embedUrl);
-  if (!context.mounted) return;
   if (resolved != null) {
-    _openPlayer(
+    _openWatch(
       context,
       event,
       url: resolved.m3u8,
-      source: '',
       headers: {'Referer': resolved.referer, 'User-Agent': _kBrowserUa},
     );
-  } else {
-    // Fallback: embed en el reproductor WebView embebido.
-    _openPlayer(context, event, url: embedUrl, source: 'ppv', headers: null);
+    return;
   }
+  // Sin m3u8 no hay stream para el embed: el HTML se abre fuera de la app.
+  final uri = Uri.tryParse(embedUrl);
+  if (uri == null) {
+    debugPrint('[sportsLauncher] embed inválido: $embedUrl');
+    return;
+  }
+  debugPrint('[sportsLauncher] resolución fallida, abriendo embed externo: $embedUrl');
+  launchUrl(uri, mode: LaunchMode.externalApplication).catchError((e) {
+    debugPrint('[sportsLauncher] no se pudo abrir $embedUrl: $e');
+    return false;
+  });
 }
 
-void _openPlayer(
+void _openWatch(
   BuildContext context,
   ContentSports event, {
   required String url,
-  required String source,
-  Map<String, String>? headers,
+  required Map<String, String>? headers,
 }) {
   final contentId = M3uParser.stableId(url);
   final uri = Uri(
-    path: '/player/$contentId',
+    path: '/watch/$contentId',
     queryParameters: {
-      'source': source,
+      // Rama direct-play del extractor: la URL llega tal cual al motor.
+      'source': 'live',
       'url': url,
       'category': 'movie',
       'title': event.title,

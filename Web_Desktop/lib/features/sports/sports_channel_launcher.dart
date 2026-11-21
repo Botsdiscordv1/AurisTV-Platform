@@ -10,8 +10,7 @@ import 'package:auris_core/auris_core.dart';
 /// origen (política mismo-origen), así que el resolvedor de m3u8 no puede
 /// ejecutarse. Los eventos se abren con el **reproductor embed** de la
 /// plataforma: se lanza la URL del embed (o la directa si la trae) en el
-/// navegador del sistema, el mismo comportamiento que `_initEmbedPlayer`
-/// (`_launchExternal`) de `PlayerScreen` en Web/Windows.
+/// navegador del sistema: los embeds HTML no se reproducen en el watch.
 void launchSportsChannel(
     BuildContext context, ContentSports event, Map<String, dynamic> channel) {
   final embedUrl = channel['embed_url']?.toString().trim() ?? '';

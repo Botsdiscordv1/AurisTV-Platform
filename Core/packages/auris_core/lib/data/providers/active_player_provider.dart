@@ -248,9 +248,12 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
     _posSubscription = state.player?.stream.position.listen((pos) {
       final item = state.currentItem;
       if (item != null && state.uiState != PlayerUIState.none) {
-        // [PlaybackHistory] Excluir estrictamente los OP/ED de guardarse en el historial global
+        // [PlaybackHistory] Excluir OP/ED, directos y tráilers del historial
+        // global: no son contenido reanudable.
         final bool isOpEd = state.episode == 'OP' || state.episode == 'ED';
-        if (isOpEd) return;
+        final bool isLiveSource =
+            state.source == 'live' || state.source == 'sport' || state.source == 'ppv';
+        if (isOpEd || isLiveSource || state.episode == 'Trailer') return;
 
         final duration = state.player?.state.duration.inMilliseconds ?? 0;
         if (duration > 0) {
@@ -577,7 +580,15 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       final pos = state.player?.state.position.inMilliseconds ?? 0;
       final dur = state.player?.state.duration.inMilliseconds ?? 0;
       final item = state.currentItem;
-      if (item != null && pos > 3000 && dur > 0 && state.episode != 'OP' && state.episode != 'ED') {
+      final bool isLiveSource =
+          state.source == 'live' || state.source == 'sport' || state.source == 'ppv';
+      if (item != null &&
+          pos > 3000 &&
+          dur > 0 &&
+          state.episode != 'OP' &&
+          state.episode != 'ED' &&
+          state.episode != 'Trailer' &&
+          !isLiveSource) {
         List<SearchResult>? robustSources = state.availableSources;
         if ((robustSources == null || robustSources.isEmpty) && item.card != null) {
           robustSources = [item.card!];

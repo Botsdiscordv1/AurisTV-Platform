@@ -7,7 +7,7 @@ import '../models/content_sports.dart';
 
 /// Acción que cada app inyecta para reproducir un canal de un evento deportivo.
 ///
-/// Core no conoce go_router ni el `PlayerScreen` de cada app, así que la
+/// Core no conoce go_router ni el reproductor de cada app, así que la
 /// navegación la decide la app. El [channel] puede traer `embed_url`/`referer`
 /// (fuente lacancha, que el resolvedor de la app convierte a m3u8) o una `url`
 /// directa (backend deportivo 3003), según la fuente del evento.

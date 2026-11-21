@@ -6,6 +6,21 @@ import 'package:flutter/foundation.dart';
 class YoutubeResolver {
   static final YoutubeExplode _yt = YoutubeExplode();
 
+  /// Extrae el id de un valor que puede ser un id suelto o una URL de YouTube
+  /// (`youtube.com/watch?v=…`, `youtu.be/…`).
+  static String? extractVideoId(String value) {
+    final raw = value.trim();
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return raw;
+    }
+    if (uri.host.contains('youtu.be')) {
+      return uri.pathSegments.isEmpty ? null : uri.pathSegments.first;
+    }
+    return uri.queryParameters['v'];
+  }
+
   /// Obtiene la URL del manifiesto HLS o el stream directo de mayor compatibilidad.
   /// Implementación Senior: Prioriza estabilidad sobre resolución extrema para evitar 403.
   static Future<String?> getDirectStreamUrl(String videoId) async {

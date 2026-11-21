@@ -15,7 +15,6 @@ import '../widgets/content_row.dart';
 import '../widgets/editorial_content_row.dart';
 import '../widgets/wide_content_row.dart';
 import '../widgets/unified_section.dart';
-import 'package:auris_web_desktop/features/player/presentation/player_screen.dart';
 import '../../../shared/widgets/airing_countdown_badge.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -290,9 +289,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           // para usar el reproductor nativo (media_kit) y evitar el IFrame si es posible,
                           // o simplemente delegamos a la lógica interna del HeroBanner si se prefiere.
                           // Para consistencia con Móvil, usamos la extracción.
-                          final directUrl = await YoutubeResolver.getDirectStreamUrl(item.trailerKey!);
+                          final videoId =
+                              YoutubeResolver.extractVideoId(item.trailerKey!);
+                          final directUrl = videoId == null
+                              ? null
+                              : await YoutubeResolver.getDirectStreamUrl(videoId);
                           if (directUrl != null && context.mounted) {
-                            final player = PlayerScreen(
+                            final player = PlayerRequest(
                               contentId: item.id,
                               sourceUrl: directUrl,
                               source: 'YouTube',

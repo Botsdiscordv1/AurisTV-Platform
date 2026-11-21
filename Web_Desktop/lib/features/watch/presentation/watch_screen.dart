@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:auris_core/auris_core.dart';
-import '../../player/presentation/player_screen.dart';
 import '../../../core/utils/app_fullscreen.dart';
 import '../../../core/utils/url_utils.dart';
+import '../../../core/utils/web_utils.dart';
 
 /// Pantalla WatchScreen para Web.
 ///
@@ -97,23 +97,21 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       debugPrint('[WebWatch] initState: player inicializado.');
     });
 
-    // Sincroniza el estado cuando el navegador sale de fullscreen por su cuenta
-    // (Esc, botón del navegador o gesto del sistema).
-    if (kIsWeb) {
-      _fullscreenSub = onFullscreenChanged()?.listen((_) {
-        if (!mounted) return;
-        final bool isActive = isAppFullscreen();
-        if (isActive != _isFullscreen) {
-          setState(() => _isFullscreen = isActive);
-        }
-      });
-    }
+    // Sincroniza el estado cuando el navegador o la ventana nativa salen de
+    // fullscreen por su cuenta (Esc, botón del navegador o gesto del sistema).
+    _fullscreenSub = onFullscreenChanged()?.listen((_) {
+      if (!mounted) return;
+      final bool isActive = isAppFullscreen();
+      if (isActive != _isFullscreen) {
+        setState(() => _isFullscreen = isActive);
+      }
+    });
   }
 
   @override
   void dispose() {
     _fullscreenSub?.cancel();
-    if (kIsWeb && _isFullscreen) {
+    if (_isFullscreen) {
       setAppFullscreen(false);
     }
     super.dispose();
@@ -300,7 +298,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       episodes: episodesList,
       onEpisodeSelected: effectiveOnSelected,
       onServerSelected: _handleServerSelected,
+      onAudioBoost: WebUtils.applyAudioBoost,
       isFullscreen: _isFullscreen,
+      isLive: widget.isLive,
     );
 
     return Stack(
@@ -403,104 +403,109 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     }
   }
 
+  /// URIs del watch con los metadatos de esta pantalla: solo cambian episodio,
+  /// origen y URL (episodio y servidor comparten el resto).
+  String _watchUri({
+    required String episode,
+    required String source,
+    required String url,
+    String? serverName,
+    String? episodeTitle,
+    String? posterUrl,
+  }) {
+    return UrlUtils.buildPlayerUri(
+      title: widget.title ?? widget.metadataTitle ?? '',
+      contentId: widget.contentId,
+      episode: episode,
+      source: source,
+      url: url,
+      season: widget.season,
+      serverName: serverName,
+      category: widget.category,
+      totalEpisodes: widget.totalEpisodes,
+      posterUrl: posterUrl ?? widget.posterUrl,
+      bannerUrl: widget.bannerUrl,
+      logoUrl: widget.logoUrl,
+      episodeTitle: episodeTitle,
+      certification: widget.certification,
+      year: widget.year,
+      video720: widget.video720,
+      video1080: widget.video1080,
+      skipResume: widget.skipResume,
+      isLive: widget.isLive,
+    );
+  }
+
   void _handleEpisodeSelected(EpisodeInfo ep) {
-    setState(() {
-      _lastOpenedUrl = '';
-    });
+    setState(() => _lastOpenedUrl = '');
     final targetUrl = ep.url.isNotEmpty
         ? ep.url
         : buildEpisodeUrl(widget.sourceUrl, widget.source, ep.number);
-    final uri = UrlUtils.buildPlayerUri(
-      title: widget.title ?? widget.metadataTitle ?? '',
-      contentId: widget.contentId,
+    context.pushReplacement(_watchUri(
       episode: ep.number.toString(),
       source: widget.source,
       url: targetUrl,
-      season: widget.season,
       serverName: widget.serverName,
-      category: widget.category,
-      totalEpisodes: widget.totalEpisodes,
-      posterUrl: ep.thumbnail ?? widget.posterUrl,
-      bannerUrl: widget.bannerUrl,
-      logoUrl: widget.logoUrl,
       episodeTitle: ep.title,
-      certification: widget.certification,
-      year: widget.year,
-      video720: widget.video720,
-      video1080: widget.video1080,
-      skipResume: widget.skipResume,
-      isLive: widget.isLive,
-    );
-    context.pushReplacement(uri);
+      posterUrl: ep.thumbnail,
+    ));
   }
 
-  /// Cambio de servidor desde la hoja del embed: renavega con el nuevo origen
-  /// conservando episodio, temporada y metadatos (igual que el player grande).
-  void _handleServerSelected(SearchResult server) {
+  /// Cambio de servidor desde la hoja del embed.
+  ///
+  /// Captura la posición y pausa el motor en el instante del cambio, antes de
+  /// resolver el servidor nuevo (que puede tardar): así la posición no deriva
+  /// ni el stream viejo sigue sonando durante la extracción. Después resuelve
+  /// la URL del episodio como `_switchSource` y renavega conservando episodio,
+  /// temporada y metadatos. La posición viaja en memoria porque la URL va
+  /// firmada; el embed la consume al abrir el stream nuevo.
+  Future<void> _handleServerSelected(SearchResult server) async {
     if (server.url.isEmpty) return;
-    setState(() {
-      _lastOpenedUrl = '';
-    });
-    final uri = UrlUtils.buildPlayerUri(
-      title: widget.title ?? widget.metadataTitle ?? '',
-      contentId: widget.contentId,
+    final int epNum = int.tryParse(widget.episode ?? '1') ?? 1;
+    final player = ref.read(activePlayerProvider).player;
+    ref.read(serverSwitchResumeProvider.notifier).state = (
+      title: widget.title ?? widget.metadataTitle ?? widget.contentId,
+      episode: widget.episode ?? '1',
+      positionMs: player?.state.position.inMilliseconds ?? 0,
+    );
+    try {
+      await player?.pause();
+    } catch (_) {}
+    String resolvedUrl = buildEpisodeUrl(server.url, server.source, epNum);
+    if (server.source == 'Aniyae') {
+      try {
+        final repo = ref.read(aurisRepositoryProvider);
+        final episodeUrl = await repo.resolveEpisodeUrl(
+          server.url,
+          server.source,
+          epNum,
+          category: widget.category,
+        );
+        if (episodeUrl.isNotEmpty) resolvedUrl = episodeUrl;
+      } catch (e) {
+        debugPrint('[WebWatch] resolve servidor ${server.source}: $e');
+      }
+    }
+    if (!mounted) return;
+    setState(() => _lastOpenedUrl = '');
+    context.pushReplacement(_watchUri(
       episode: widget.episode ?? '1',
       source: server.source,
-      url: server.url,
-      season: widget.season,
+      url: resolvedUrl,
       serverName: simplifySourceName(server.source),
-      category: widget.category,
-      totalEpisodes: widget.totalEpisodes,
-      posterUrl: widget.posterUrl,
-      bannerUrl: widget.bannerUrl,
-      logoUrl: widget.logoUrl,
-      episodeTitle: widget.episodeTitle,
-      certification: widget.certification,
-      year: widget.year,
-      video720: widget.video720,
-      video1080: widget.video1080,
-      skipResume: widget.skipResume,
-      isLive: widget.isLive,
-    );
-    context.pushReplacement(uri);
+    ));
   }
 
   /// Alterna el modo pantalla completa del reproductor.
   ///
-  /// En Web entra/sale del fullscreen del navegador y colapsa la pantalla al
-  /// reproductor. En nativo (Windows/Linux/macOS) conserva el comportamiento
-  /// anterior: abrir el reproductor dedicado.
+  /// En Web pide el fullscreen del navegador; en nativo el de la ventana. En
+  /// ambos casos el layout se colapsa al reproductor EN SITIO: no hay segundo
+  /// motor ni otra ruta.
   void _toggleFullscreen() {
-    if (kIsWeb) {
-      final bool next = !_isFullscreen;
-      _setViewMode(() {
-        setState(() => _isFullscreen = next);
-        setAppFullscreen(next);
-      });
-      return;
-    }
-
-    final player = PlayerScreen(
-      contentId: widget.contentId,
-      sourceUrl: widget.sourceUrl,
-      source: widget.source,
-      episode: widget.episode,
-      season: widget.season,
-      serverName: widget.serverName,
-      category: widget.category,
-      title: widget.title,
-      metadataTitle: widget.metadataTitle,
-      episodeTitle: widget.episodeTitle,
-      posterUrl: widget.posterUrl,
-      bannerUrl: widget.bannerUrl,
-      logoUrl: widget.logoUrl,
-      year: widget.year,
-      certification: widget.certification,
-      totalEpisodes: widget.totalEpisodes,
-      skipResume: widget.skipResume,
-      isLive: widget.isLive,
-    );
-
-    UrlUtils.openPlayer(context, player);
+    final bool next = !_isFullscreen;
+    _setViewMode(() {
+      setState(() => _isFullscreen = next);
+      setAppFullscreen(next);
+    });
   }
 }

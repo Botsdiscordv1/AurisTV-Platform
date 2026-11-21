@@ -74,6 +74,8 @@ class WatchScreen extends ConsumerStatefulWidget {
     this.synopsis,
     this.video720,
     this.video1080,
+    this.isLive = false,
+    this.initialHeaders,
   });
 
   final String contentId;
@@ -95,6 +97,12 @@ class WatchScreen extends ConsumerStatefulWidget {
   final String? synopsis;
   final String? video720;
   final String? video1080;
+
+  /// Directo (canales M3U): no escribe historial ni propone reanudar.
+  final bool isLive;
+
+  /// Cabeceras exigidas por el CDN del stream directo (p. ej. `Referer`).
+  final Map<String, String>? initialHeaders;
 
   @override
   ConsumerState<WatchScreen> createState() => _WatchScreenState();
@@ -359,6 +367,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       video720: widget.video720,
       video1080: widget.video1080,
       episodes: epList,
+      isLive: widget.isLive,
+      initialHeaders: widget.initialHeaders,
       isFullscreen: _isFullscreen,
       onExpand: _toggleFullscreen,
       onEpisodeSelected: _switchEpisode,

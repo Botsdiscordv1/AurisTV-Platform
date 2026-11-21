@@ -78,6 +78,8 @@ export 'data/providers/search_progressive.dart';
 export 'data/providers/unified_content_notifier.dart';
 export 'data/providers/auth_provider.dart';
 export 'data/providers/playback_history_provider.dart';
+export 'data/providers/server_switch_resume_provider.dart';
+export 'data/models/player_request.dart';
 export 'data/providers/library_providers.dart';
 export 'data/providers/settings_provider.dart';
 export 'data/providers/player_provider.dart';

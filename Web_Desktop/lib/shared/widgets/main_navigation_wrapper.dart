@@ -7,7 +7,6 @@ import 'package:collection/collection.dart';
 import '../../../core/utils/responsive_utils.dart';
 import 'package:auris_core/auris_core.dart';
 import '../../core/utils/url_utils.dart';
-import '../../features/player/presentation/player_screen.dart';
 import 'package:auris_web_desktop/features/remote_control/presentation/providers/remote_control_provider.dart';
 import 'package:auris_web_desktop/features/remote_control/data/models/remote_device.dart';
 import 'auris_bottom_bar.dart';
@@ -217,7 +216,7 @@ class _RemoteMiniPlayer extends ConsumerWidget {
 
     return GestureDetector(
       onTap: () {
-        final player = PlayerScreen(
+        final player = PlayerRequest(
           contentId: target.id,
           sourceUrl: target.mediaUrl ?? '',
           source: target.mediaSource ?? '',

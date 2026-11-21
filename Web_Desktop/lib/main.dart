@@ -14,7 +14,6 @@ import 'shared/widgets/min_width_wrapper.dart';
 import 'features/windows/presentation/windows_web_wrapper.dart';
 import 'core/utils/url_utils.dart';
 import 'features/sports/sports_channel_launcher.dart';
-import 'package:auris_web_desktop/features/player/presentation/player_screen.dart';
 import 'features/remote_control/presentation/providers/remote_control_provider.dart';
 import 'features/remote_control/data/models/remote_device.dart';
 
@@ -75,7 +74,7 @@ Future<void> main() async {
         navigatorKeyProvider.overrideWithValue(rootNavigatorKey),
         // Reproducción de eventos deportivos (lacancha): en Web/Desktop el
         // embed se abre en el navegador del sistema (mismo comportamiento
-        // embed que PlayerScreen en estas plataformas).
+        // embed que PlayerRequest en estas plataformas).
         sportsChannelLauncherProvider.overrideWithValue(launchSportsChannel),
         // Ficha del evento deportivo: en Web vive en la ruta limpia
         // `/sports/<id>` (compartible y refrescable). Fuera de GoRouter
@@ -188,7 +187,7 @@ class _GlobalMiniPlayerOverlayState extends ConsumerState<GlobalMiniPlayerOverla
   void _expandMiniPlayer() {
     final state = ref.read(activePlayerProvider);
     if (state.currentItem != null) {
-      final player = PlayerScreen(
+      final player = PlayerRequest(
         contentId: state.currentItem!.id,
         sourceUrl: state.url ?? '',
         source: state.source ?? '',
@@ -259,7 +258,7 @@ class RemoteCommandListener extends ConsumerWidget {
         if (next['action'] == RemoteAction.openMedia) {
           final p = next['params'] as Map<String, dynamic>?;
           if (p != null) {
-            final player = PlayerScreen(
+            final player = PlayerRequest(
               contentId: p['contentId'] ?? '',
               sourceUrl: p['url'] ?? '',
               source: p['source'] ?? '',

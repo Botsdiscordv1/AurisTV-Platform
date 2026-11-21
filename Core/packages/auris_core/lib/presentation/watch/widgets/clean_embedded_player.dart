@@ -11,7 +11,6 @@ import 'package:auris_core/auris_core.dart';
 import 'ambient_glow.dart';
 import '../ambient_video_provider.dart';
 import '../../../core/utils/video_ambient.dart';
-import '../../../core/utils/web_audio_boost.dart';
 import 'package:auris_core/core/config/brand_colors.dart';
 
 enum SettingsView {
@@ -55,9 +54,6 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.hasPrevious = false,
     this.hasNext = false,
     this.episodeLabel,
-    this.onEpisodesPressed,
-    this.onQualityPressed,
-    this.onSubtitlesPressed,
     this.isTheaterMode = false,
     this.onTheaterModeToggle,
     this.isAmbientLightingEnabled = true,
@@ -75,7 +71,9 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.episodes = const <EpisodeInfo>[],
     this.onEpisodeSelected,
     this.onServerSelected,
+    this.onAudioBoost,
     this.isFullscreen = false,
+    this.isLive = false,
   });
 
   final VoidCallback? onBack;
@@ -91,8 +89,15 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
   final ValueChanged<EpisodeInfo>? onEpisodeSelected;
   final ValueChanged<SearchResult>? onServerSelected;
 
+  /// Ganancia de audio (1.0 = normal) que aplica la plataforma. En Web es el
+  /// boost por WebAudio sobre el `<video>`; null = sin boost externo.
+  final ValueChanged<double>? onAudioBoost;
+
   /// Pantalla completa: habilita el boost de volumen por encima del 100 %.
   final bool isFullscreen;
+
+  /// Directo (canales M3U): no escribe historial ni propone reanudar.
+  final bool isLive;
 
   final String sourceUrl;
   final String source;
@@ -114,9 +119,6 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
   final bool hasPrevious;
   final bool hasNext;
   final String? episodeLabel;
-  final VoidCallback? onEpisodesPressed;
-  final VoidCallback? onQualityPressed;
-  final VoidCallback? onSubtitlesPressed;
   final bool isTheaterMode;
   final VoidCallback? onTheaterModeToggle;
   final bool isAmbientLightingEnabled;
@@ -277,8 +279,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
           player.state.position.inMilliseconds > 0;
       
       final bool isSameStream = active.url == widget.sourceUrl && isActivelyPlaying;
+      // Un servidor distinto exige reabrir: si no, se adoptaría el motor del
+      // servidor anterior y el cambio no surtiría efecto.
+      final bool isSameSource = active.source == widget.source;
       
-      if (isSameContent && isSameEp && (isSameStream || isActivelyPlaying)) {
+      if (isSameContent && isSameEp && isSameSource &&
+          (isSameStream || isActivelyPlaying)) {
         setState(() {
           _position = player.state.position;
           _bufferProgress = player.state.buffer;
@@ -413,8 +419,28 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
           widget.season ?? 1,
           widget.episode ?? '1',
         );
-    final int resumeMs = widget.startPosition ?? (hist?.positionInMilliseconds ?? 0);
-    final bool shouldResume = resumeMs > 3000 && !(hist?.isCompleted ?? false);
+    // Cambio de servidor: la posición se capturó en el instante del cambio
+    // (el motor se pausa al navegar) y se consume una sola vez.
+    final pendingSwitch = ref.read(serverSwitchResumeProvider);
+    if (pendingSwitch != null) {
+      ref.read(serverSwitchResumeProvider.notifier).state = null;
+    }
+    final int switchMs = (pendingSwitch != null &&
+            pendingSwitch.episode == (widget.episode ?? '1') &&
+            pendingSwitch.title == seriesTitle)
+        ? pendingSwitch.positionMs
+        : 0;
+    // Directos y tráilers arrancan siempre en vivo/desde cero: no heredan la
+    // posición guardada de una sesión anterior.
+    final bool canResume = !widget.isLive && widget.episode != 'Trailer';
+    final int resumeMs = !canResume
+        ? 0
+        : (widget.startPosition ??
+            (switchMs > 0
+                ? switchMs
+                : (hist?.positionInMilliseconds ?? 0)));
+    final bool shouldResume = resumeMs > 3000 &&
+        (switchMs > 0 || !(hist?.isCompleted ?? false));
 
     if (shouldResume) {
       _pendingResumeMs = resumeMs;
@@ -472,7 +498,9 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   }
 
   void _updateHistory(int posMs, int durMs) {
-    if (posMs <= 0 || durMs <= 0) return;
+    if (widget.isLive || widget.episode == 'Trailer' || posMs <= 0 || durMs <= 0) {
+      return;
+    }
     final String seriesTitle = widget.title ?? widget.contentId ?? 'AurisTV Content';
     ref.read(playbackHistoryStateProvider.notifier).updatePosition(
           contentId: seriesTitle,
@@ -566,7 +594,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       await player.play();
       // Al reabrir, media_kit puede crear un <video> nuevo: se reengancha el
       // boost a ese elemento si estaba activo.
-      if (_boostActive) applyWebAudioBoost(_volume / 100);
+      if (_boostActive) widget.onAudioBoost?.call(_volume / 100);
     } catch (e) {
       debugPrint('[CleanEmbeddedPlayer] _changeQuality error: $e');
     }
@@ -610,16 +638,20 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     if (target <= 100) {
       player?.setVolume(target);
       if (_boostActive) {
-        applyWebAudioBoost(1.0);
+        widget.onAudioBoost?.call(1.0);
         _boostActive = false;
       }
       return;
     }
-    player?.setVolume(100);
-    if (kIsWeb) {
-      applyWebAudioBoost(target / 100);
-    } else {
+    // Boost: en Web la plataforma aplica la ganancia extra sobre el <video> y
+    // el motor se queda al 100 %; en escritorio media_kit acepta el valor
+    // directo. Nunca se toca el volumen del sistema.
+    final boost = widget.onAudioBoost;
+    if (boost == null) {
       player?.setVolume(target);
+    } else {
+      player?.setVolume(100);
+      boost(target / 100);
     }
     _boostActive = true;
   }
@@ -640,18 +672,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         .toList();
   }
 
-  String _audioLabel(AudioTrack t) {
-    final String title = t.title?.trim() ?? '';
-    if (title.isNotEmpty) return title;
-    final String lang = t.language?.trim() ?? '';
-    return lang.isNotEmpty ? lang.toUpperCase() : t.id;
-  }
-
-  String _subtitleLabel(SubtitleTrack t) {
-    final String title = t.title?.trim() ?? '';
-    if (title.isNotEmpty) return title;
-    final String lang = t.language?.trim() ?? '';
-    return lang.isNotEmpty ? lang.toUpperCase() : t.id;
+  /// Etiqueta legible de una pista: título, idioma o id como último recurso.
+  String _trackLabel(String? title, String? language, String id) {
+    final String t = title?.trim() ?? '';
+    if (t.isNotEmpty) return t;
+    final String lang = language?.trim() ?? '';
+    return lang.isNotEmpty ? lang.toUpperCase() : id;
   }
 
   bool _isSelectedAudio(AudioTrack t) {
@@ -671,21 +697,16 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
   String get _selectedAudioLabel {
     final cur = ref.read(activePlayerProvider).player?.state.track.audio;
-    return cur == null ? 'Auto' : _audioLabel(cur);
+    return cur == null ? 'Auto' : _trackLabel(cur.title, cur.language, cur.id);
   }
 
   String get _selectedSubtitleLabel {
+    if (_isSubtitlesOff) return 'Desactivados';
     final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
-    if (cur == null || cur.id == 'no' || cur.id == 'auto') {
-      return 'Desactivados';
-    }
-    return _subtitleLabel(cur);
+    return _trackLabel(cur!.title, cur.language, cur.id);
   }
 
-  List<EpisodeInfo> get _episodes {
-    if (widget.episodes.isNotEmpty) return widget.episodes;
-    return ref.read(activePlayerProvider).availableEpisodes;
-  }
+
 
   /// Un servidor por nombre (puede venir repetido por idioma/calidad).
   Map<String, SearchResult> get _serverGroups {
@@ -928,7 +949,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _compSub?.cancel();
     _widthSub?.cancel();
     _heightSub?.cancel();
-    if (_boostActive) applyWebAudioBoost(1.0);
+    if (_boostActive) widget.onAudioBoost?.call(1.0);
     super.dispose();
   }
 
@@ -2041,22 +2062,14 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   onTap: () => setState(() => _settingsView = SettingsView.audio),
                 ),
 
-              // 2b. Subtítulos: pistas del motor o se delega a la plataforma.
-              if (_subtitleTracks.isNotEmpty ||
-                  widget.onSubtitlesPressed != null)
+              // 2b. Subtítulos (pistas de texto del propio stream).
+              if (_subtitleTracks.isNotEmpty)
                 _buildSettingsTile(
                   customSvgIcon: AurisIcons.subtitles,
                   title: 'Subtítulos',
-                  trailingText:
-                      widget.currentSubtitleLabel ?? _selectedSubtitleLabel,
-                  onTap: () {
-                    if (_subtitleTracks.isNotEmpty) {
-                      setState(() => _settingsView = SettingsView.subtitles);
-                    } else {
-                      setState(() => _showSettingsPanel = false);
-                      widget.onSubtitlesPressed?.call();
-                    }
-                  },
+                  trailingText: _selectedSubtitleLabel,
+                  onTap: () =>
+                      setState(() => _settingsView = SettingsView.subtitles),
                 ),
 
               // 3. Temporizador de apagado (YouTube Sleep Timer)
@@ -2079,22 +2092,16 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                 },
               ),
 
-              // 5. Calidad (si está habilitado o se detectaron variantes HLS)
-              if (widget.hasQualityOptions || _discoveredQualities.isNotEmpty)
+              // 5. Calidad (solo si se detectaron variantes reales).
+              if (_discoveredQualities.isNotEmpty)
                 _buildSettingsTile(
                   icon: Icons.tune_rounded,
                   title: 'Calidad',
                   trailingText: _currentSelectedQuality == 'auto'
                       ? 'Automática'
                       : (_discoveredQualities.firstWhereOrNull((q) => q.key == _currentSelectedQuality)?.label ?? _currentSelectedQuality),
-                  onTap: () {
-                    if (_discoveredQualities.isNotEmpty) {
-                      setState(() => _settingsView = SettingsView.quality);
-                    } else {
-                      setState(() => _showSettingsPanel = false);
-                      widget.onQualityPressed?.call();
-                    }
-                  },
+                  onTap: () =>
+                      setState(() => _settingsView = SettingsView.quality),
                 ),
               // 6. Servidores y episodios: la sesión ya los tiene cargados.
               if (_serverGroups.isNotEmpty)
@@ -2104,7 +2111,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   trailingText: simplifySourceName(widget.source),
                   onTap: () => setState(() => _settingsView = SettingsView.servers),
                 ),
-              if (_episodes.isNotEmpty)
+              if (widget.episodes.isNotEmpty)
                 _buildSettingsTile(
                   customSvgIcon: AurisIcons.episodes,
                   title: 'Episodios',
@@ -2148,7 +2155,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               ),
               ..._audioTracks.map((track) {
                 return _buildSubMenuOption(
-                  label: _audioLabel(track),
+                  label: _trackLabel(track.title, track.language, track.id),
                   isSelected: _isSelectedAudio(track),
                   onTap: () {
                     ref.read(activePlayerProvider).player?.setAudioTrack(track);
@@ -2174,7 +2181,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               ),
               ..._subtitleTracks.map((track) {
                 return _buildSubMenuOption(
-                  label: _subtitleLabel(track),
+                  label: _trackLabel(
+                    track.title,
+                    track.language,
+                    track.id,
+                  ),
                   isSelected: _isSelectedSubtitle(track),
                   onTap: () {
                     ref
@@ -2204,12 +2215,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   },
                 );
               }),
-            ] else if (_settingsView == SettingsView.episodes) ...[
-              _buildSubMenuHeader(
-                title: 'Episodios',
-                onBack: () => setState(() => _settingsView = SettingsView.main),
-              ),
-              ..._episodes.map((ep) {
+            ] else               if (_settingsView == SettingsView.episodes) ...[
+                _buildSubMenuHeader(
+                  title: 'Episodios',
+                  onBack: () => setState(() => _settingsView = SettingsView.main),
+                ),
+                ...widget.episodes.map((ep) {
                 final bool hasTitle = ep.title?.isNotEmpty ?? false;
                 return _buildSubMenuOption(
                   label: 'E${ep.number}${hasTitle ? ' · ${ep.title}' : ''}',
@@ -2744,7 +2755,7 @@ class _YouTubeSliderTrackShape extends RoundedRectSliderTrackShape {
     );
 
     final Paint basePaint = Paint()
-      ..color = const Color(0xFF282828).withValues(alpha: 0.60)
+      ..color = const Color(0xFF757575).withValues(alpha: 0.60)
       ..style = PaintingStyle.fill;
 
     final Paint bufferPaint = Paint()

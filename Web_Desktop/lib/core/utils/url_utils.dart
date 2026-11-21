@@ -1,9 +1,9 @@
+import 'package:auris_core/auris_core.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:auris_core/data/models/content_sports.dart';
-import '../../features/player/presentation/player_screen.dart';
 
 /// Utilidades senior para URLs ultra-limpias, encriptadas, comprimidas y estilo Crunchyroll.
 class UrlUtils {
@@ -22,9 +22,9 @@ class UrlUtils {
   ///
   /// No es un diálogo: la URL refleja que hay algo reproduciéndose (se puede
   /// compartir y refrescar) y el botón atrás del navegador cierra el player.
-  /// El [PlayerScreen] viaja como `extra`, así que el router lo recibe y lo
+  /// El [PlayerRequest] viaja como `extra`, así que el router lo recibe y lo
   /// transforma en [WatchScreen] con layout adaptativo.
-  static Future<T?> openPlayer<T>(BuildContext context, PlayerScreen player) async {
+  static Future<T?> openPlayer<T>(BuildContext context, PlayerRequest player) async {
     playerOpenedTick.value++;
     
     // Guardar la URI actual (la ficha de contenido) y su extra para poder retornar a ella al salir del player
@@ -106,15 +106,11 @@ class UrlUtils {
       }
       // La navegación es síncrona; el Future se completa con null.
       return null;
-    } catch (_) {
-      // Sin GoRouter por encima (contexto de diálogo): camino antiguo.
-      return showGeneralDialog<T>(
-        context: context,
-        barrierDismissible: false,
-        barrierColor: Colors.black,
-        transitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (context, animation, secondaryAnimation) => player,
-      );
+    } catch (e) {
+      // Sin GoRouter por encima ya no hay reproductor de diálogo: el único
+      // reproductor es el watch.
+      debugPrint('[UrlUtils] openPlayer sin router: $e');
+      return null;
     }
   }
 

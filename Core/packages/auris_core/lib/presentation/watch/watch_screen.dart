@@ -7,7 +7,7 @@ import 'watch_screen_base.dart';
 
 /// Pantalla WatchScreen para Web.
 ///
-/// Reutiliza `WatchScreenBase` (UI compartida) e inyecta el `PlayerScreen`
+/// Reutiliza `WatchScreenBase` (UI compartida) e inyecta el reproductor
 /// de Web como el widget de reproductor.
 class WatchScreen extends ConsumerWidget {
   const WatchScreen({

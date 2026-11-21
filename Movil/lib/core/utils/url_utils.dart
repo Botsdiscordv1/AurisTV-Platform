@@ -1,24 +1,8 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
-import '../../features/player/presentation/player_screen.dart';
+import 'package:flutter/foundation.dart';
 
 /// Utilidades senior para URLs ultra-limpias, auto-contenidas y compatibles entre plataformas.
 class UrlUtils {
-  /// Señal global: cada apertura del player la incrementa.
-  static final ValueNotifier<int> playerOpenedTick = ValueNotifier<int>(0);
-
-  /// Abre el reproductor como un diálogo a pantalla completa
-  static Future<T?> openPlayer<T>(BuildContext context, PlayerScreen player) {
-    playerOpenedTick.value++;
-    return showGeneralDialog<T>(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black,
-      transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (context, animation, secondaryAnimation) => player,
-    );
-  }
-
   /// Cache en memoria de acceso ultrarrápido (0 ms)
   static final Map<String, Map<String, dynamic>> _memoryCache = {};
 

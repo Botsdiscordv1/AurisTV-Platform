@@ -490,7 +490,7 @@ class RemoteCommandListener extends ConsumerWidget {
             query.remove('contentId');
             
             final uri = Uri(
-              path: '/player/${Uri.encodeComponent(contentId)}',
+              path: '/watch/${Uri.encodeComponent(contentId)}',
               queryParameters: query,
             );
             

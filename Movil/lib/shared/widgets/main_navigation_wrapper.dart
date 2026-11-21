@@ -108,12 +108,12 @@ class _RemoteMiniPlayer extends ConsumerWidget {
     return GestureDetector(
       onTap: () {
         final uri = Uri(
-          path: '/player/${Uri.encodeComponent(target.mediaTitle ?? "Remote")}',
+          path: '/watch/${Uri.encodeComponent(target.mediaTitle ?? "Remote")}',
           queryParameters: {
             'url': target.mediaUrl ?? '',
             'source': target.mediaSource ?? '',
             'metadataTitle': target.metadataTitle ?? '',
-            'banner': target.bannerUrl ?? '',
+            'bannerUrl': target.bannerUrl ?? '',
             'category': target.category ?? 'anime',
             'title': target.mediaTitle ?? '',
             'posterUrl': target.posterUrl ?? '',

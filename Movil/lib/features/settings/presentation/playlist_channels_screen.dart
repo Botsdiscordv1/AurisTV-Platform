@@ -21,9 +21,11 @@ class PlaylistChannelsScreen extends ConsumerWidget {
   void _openChannel(BuildContext context, PlaylistChannel channel) {
     final contentId = M3uParser.stableId(channel.url);
     final uri = Uri(
-      path: '/player/$contentId',
+      path: '/watch/$contentId',
       queryParameters: {
-        'source': '',
+        // 'live' es la rama direct-play del extractor: la URL del canal se
+        // pasa tal cual al motor sin intentar extraerla.
+        'source': 'live',
         'url': channel.url,
         'category': 'movie',
         'title': channel.title,

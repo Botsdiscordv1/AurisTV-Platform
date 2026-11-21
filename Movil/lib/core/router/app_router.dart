@@ -10,7 +10,6 @@ import '../../features/search/presentation/search_screen.dart';
 import '../../features/explore/presentation/explore_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/content/presentation/content_screen.dart';
-import '../../features/player/presentation/player_screen.dart';
 import '../../features/watch/presentation/watch_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/settings/presentation/playlists_screen.dart';
@@ -326,6 +325,21 @@ final GoRouter appRouter = GoRouter(
         final synopsis = state.uri.queryParameters['synopsis'];
         final video720 = state.uri.queryParameters['video720'];
         final video1080 = state.uri.queryParameters['video1080'];
+        // Directo (lista M3U): sin historial de "Continuar viendo".
+        final isLive = state.uri.queryParameters['isLive'] == '1';
+        // Cabeceras del CDN para streams directos protegidos (p. ej. el
+        // Referer que exige el m3u8 de un evento lacancha).
+        Map<String, String>? initialHeaders;
+        final headersRaw = state.uri.queryParameters['headers'];
+        if (headersRaw != null && headersRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(headersRaw);
+            if (decoded is Map) {
+              initialHeaders =
+                  decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+            }
+          } catch (_) {}
+        }
 
         return WatchScreen(
           contentId: contentId,
@@ -347,159 +361,22 @@ final GoRouter appRouter = GoRouter(
           synopsis: synopsis,
           video720: video720,
           video1080: video1080,
+          isLive: isLive,
+          initialHeaders: initialHeaders,
         );
       },
     ),
+    // Alias legacy: los enlaces/tarjetas antiguas apuntaban a `/player`.
+    // El reproductor es ahora el watch embebido.
     GoRoute(
       path: '/player/:contentId',
-      pageBuilder: (context, state) {
-        final contentId = state.pathParameters['contentId']!;
-        final sourceUrl = state.uri.queryParameters['url'] ?? '';
-        final source = state.uri.queryParameters['source'] ?? '';
-        final episode = state.uri.queryParameters['episode'];
-        final seasonStr = state.uri.queryParameters['season'];
-        final season = (seasonStr != null && seasonStr.isNotEmpty) ? int.tryParse(seasonStr) : null;
-        final serverName = state.uri.queryParameters['serverName'];
-        final startPosition = int.tryParse(state.uri.queryParameters['startPosition'] ?? '');
-        final category = state.uri.queryParameters['category'];
-        final totalEpisodes = int.tryParse(state.uri.queryParameters['totalEpisodes'] ?? '');
-        
-        // Metadata para "Continuar Viendo"
-        final title = state.uri.queryParameters['title'];
-        final metadataTitle = state.uri.queryParameters['metadataTitle'];
-        final episodeTitle = state.uri.queryParameters['episodeTitle'];
-        final posterUrl = state.uri.queryParameters['posterUrl'];
-        final bannerUrl = state.uri.queryParameters['bannerUrl'];
-        final logoUrl = state.uri.queryParameters['logoUrl'];
-        final kind = state.uri.queryParameters['kind'];
-        final year = int.tryParse(state.uri.queryParameters['year'] ?? '');
-
-        final video720 = state.uri.queryParameters['video720'];
-        final video1080 = state.uri.queryParameters['video1080'];
-        final skipResume = state.uri.queryParameters['skipResume'] == '1';
-        // Directo (lista M3U): sin historial de "Continuar viendo".
-        final isLive = state.uri.queryParameters['isLive'] == '1';
-        // Headers iniciales para streams directos protegidos (p. ej. el
-        // Referer que exige el CDN del m3u8 de un evento lacancha).
-        Map<String, String>? initialHeaders;
-        final headersRaw = state.uri.queryParameters['headers'];
-        if (headersRaw != null && headersRaw.isNotEmpty) {
-          try {
-            final decoded = jsonDecode(headersRaw);
-            if (decoded is Map) {
-              initialHeaders = decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
-            }
-          } catch (_) {}
-        }
-        // Stream ya resuelto en el watch embebido: el cambio a pantalla completa
-        // lo reutiliza tal cual (sin re-extraer la fuente ni mostrar spinner).
-        final initialStreamUrl = state.uri.queryParameters['stream'];
-        Map<String, String>? initialStreamHeaders;
-        final streamHeadersRaw = state.uri.queryParameters['streamHeaders'];
-        if (streamHeadersRaw != null && streamHeadersRaw.isNotEmpty) {
-          try {
-            final decoded = jsonDecode(streamHeadersRaw);
-            if (decoded is Map) {
-              initialStreamHeaders =
-                  decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
-            }
-          } catch (_) {}
-        }
-        // Cast elegido en la ficha: el player lo dispara al resolver el stream.
-        final castTargetId = state.uri.queryParameters['castTarget'];
-        
-        return CustomTransitionPage<void>(
-          key: state.pageKey,
-          transitionDuration: const Duration(milliseconds: 150),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
-          transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            // Fondo negro opaco desde el primer frame de la transición: la
-            // pantalla anterior no queda visible ni "congelada" mientras el
-            // player monta la SurfaceView nativa.
-            return ColoredBox(
-              color: Colors.black,
-              child: FadeTransition(opacity: animation, child: child),
-            );
-          },
-          child: _PlayerRouteShell(
-            child: PlayerScreen(
-              contentId: contentId,
-              sourceUrl: sourceUrl,
-              source: source,
-              episode: episode,
-              season: season,
-              serverName: serverName,
-              startPosition: startPosition,
-              category: category,
-              totalEpisodes: totalEpisodes,
-              title: title,
-              metadataTitle: metadataTitle,
-              episodeTitle: episodeTitle,
-              posterUrl: posterUrl,
-              bannerUrl: bannerUrl,
-              logoUrl: logoUrl,
-              video720: video720,
-              video1080: video1080,
-              skipResume: skipResume,
-              isLive: isLive,
-              initialHeaders: initialHeaders,
-              initialStreamUrl: initialStreamUrl,
-              initialStreamHeaders: initialStreamHeaders,
-              kind: kind,
-              year: year,
-              castTargetId: castTargetId,
-            ),
-          ),
-        );
-      },
+      redirect: (context, state) => Uri(
+        path: '/watch/${state.pathParameters['contentId']}',
+        queryParameters: state.uri.queryParameters,
+      ).toString(),
     ),
   ],
 );
-
-/// Shell mínima de la ruta del player.
-///
-/// Su primer frame es un fondo negro con spinner: cubre la pantalla anterior
-/// de inmediato y evita que quede congelada mientras `PlayerScreen` construye
-/// el player nativo. El player real se monta en el siguiente frame.
-class _PlayerRouteShell extends StatefulWidget {
-  const _PlayerRouteShell({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_PlayerRouteShell> createState() => _PlayerRouteShellState();
-}
-
-class _PlayerRouteShellState extends State<_PlayerRouteShell> {
-  bool _ready = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _ready = true);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_ready) return widget.child;
-    return const ColoredBox(
-      color: Colors.black,
-      child: Center(
-        child: SizedBox(
-          width: 48,
-          height: 48,
-          child: CircularProgressIndicator(
-            strokeWidth: 4,
-            color: AurisPalette.brand,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class ProfileWithNavScreen extends ConsumerWidget {
   const ProfileWithNavScreen({super.key});
 

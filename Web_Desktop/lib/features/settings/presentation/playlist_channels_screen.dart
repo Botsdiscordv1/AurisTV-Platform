@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import 'package:auris_core/auris_core.dart';
 import '../../../core/utils/url_utils.dart';
-import '../../player/presentation/player_screen.dart';
 
 /// Ajustes > Listas añadidas > [playlistId] (Web / Desktop).
 ///
@@ -21,10 +20,12 @@ class PlaylistChannelsScreen extends ConsumerWidget {
   /// direct-play), `category=movie`, `isLive` y `skipResume` para que no
   /// escriba historial ni proponga reanudar.
   void _openChannel(BuildContext context, PlaylistChannel channel) {
-    final player = PlayerScreen(
+    final player = PlayerRequest(
       contentId: M3uParser.stableId(channel.url),
       sourceUrl: channel.url,
-      source: '',
+      // 'live' es la rama direct-play del extractor: la URL del canal se pasa
+      // tal cual al motor sin intentar extraerla.
+      source: 'live',
       category: 'movie',
       title: channel.title,
       logoUrl: channel.logo,

@@ -1904,13 +1904,22 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
           icon: AurisIcons.trailer,
           label: 'Ver tráiler',
           isLoading: _isTrailerLoading,
-          onPressed: () {
+          onPressed: () async {
             if (_lastTrailerKey == null || _lastTrailerKey!.isEmpty) return;
-            final youtubeUrl = _lastTrailerKey!.startsWith('http')
-                ? _lastTrailerKey!
-                : 'https://www.youtube.com/watch?v=$_lastTrailerKey';
+            // El embed reproduce `<video>`/HLS: se resuelve el stream directo
+            // de YouTube en vez de abrir su iframe.
+            final videoId =
+                YoutubeResolver.extractVideoId(_lastTrailerKey!);
+            final directUrl = videoId == null
+                ? null
+                : await YoutubeResolver.getDirectStreamUrl(videoId);
+            if (!context.mounted) return;
+            if (directUrl == null || directUrl.isEmpty) {
+              debugPrint('[Content] No se pudo resolver el tráiler $_lastTrailerKey');
+              return;
+            }
             final posterParam = '&title=${Uri.encodeComponent(widget.title)}&posterUrl=${Uri.encodeComponent(poster ?? '')}&bannerUrl=${Uri.encodeComponent(banner ?? '')}';
-            context.push('/player/${Uri.encodeComponent(widget.title)}?source=YouTube&url=${Uri.encodeComponent(youtubeUrl)}&episode=Trailer&serverName=YouTube&totalEpisodes=1$posterParam');
+            context.push('/watch/${Uri.encodeComponent(widget.title)}?source=YouTube&url=${Uri.encodeComponent(directUrl)}&episode=Trailer&serverName=YouTube&totalEpisodes=1$posterParam');
           },
           isMobile: isMobile,
         ),

@@ -20,7 +20,6 @@ import 'package:auris_web_desktop/core/utils/responsive_utils.dart';
 import 'package:auris_web_desktop/core/utils/url_utils.dart';
 import 'package:auris_web_desktop/shared/widgets/auris_bottom_bar.dart';
 import 'package:auris_web_desktop/shared/widgets/full_screen_viewer.dart';
-import 'package:auris_web_desktop/features/player/presentation/player_screen.dart';
 import 'package:auris_web_desktop/core/router/app_router.dart';
 
 
@@ -998,7 +997,7 @@ class _ThemeCardState extends State<_ThemeCard> {
           final posterUrl = img ?? widget.fallbackImage;
           if (!url.startsWith('http')) { 
             url = 'https://www.youtube.com/watch?v=$url'; 
-            final player = PlayerScreen(
+            final player = PlayerRequest(
               contentId: widget.theme.title,
               sourceUrl: url,
               source: 'YouTube',
@@ -1020,7 +1019,7 @@ class _ThemeCardState extends State<_ThemeCard> {
             // Senior Web Fix: Para evitar colisiones y doble inicialización de audio en Web con media_kit,
             // abrimos la pantalla directamente pasándole los metadatos correctos sin pasar por la precarga redundante.
             // UrlUtils.openPlayer lo abre en la ruta limpia `/watch` (URL compartible).
-            final player = PlayerScreen(
+            final player = PlayerRequest(
               contentId: widget.theme.title,
               sourceUrl: url,
               source: 'Themes',
@@ -1977,7 +1976,7 @@ class _ContentScreenState extends ConsumerState<ContentScreen> with WidgetsBindi
     }
   }
 
-void _openPlayer(PlayerScreen player) {
+void _openPlayer(PlayerRequest player) {
   _hasOpenedPlayer = true;
   // Pausa directa + reanudar al cerrar (el player abre por diálogo
   // showGeneralDialog, que RouteObserver ignora por no ser PageRoute).
@@ -2679,7 +2678,7 @@ void _openPlayer(PlayerScreen player) {
 
       if (detailState.isMovieish) {
         final ep = EpisodeInfo(number: 1, id: 0, url: playEpisodesUrl, title: 'Película', thumbnail: ApiEndpoints.proxyImage(currentSource?.thumbnail));
-        final player = PlayerScreen(
+        final player = PlayerRequest(
           contentId: widget.title,
           sourceUrl: _episodeUrlFor(ep, playEpisodesUrl, effectiveSrc, 1),
           source: effectiveSrc,
@@ -2701,7 +2700,7 @@ void _openPlayer(PlayerScreen player) {
         final ep = epData?.episodes.firstWhereOrNull((e) => e.number == epNum);
 
         final episodeThumb = ep?.thumbnail ?? epSource?.thumbnail ?? currentSource?.thumbnail ?? '';
-        final player = PlayerScreen(
+        final player = PlayerRequest(
           contentId: widget.title,
           sourceUrl: _episodeUrlFor(ep, epSource?.url ?? widget.url, epSource?.source ?? effectiveSrc, epNum),
           source: epSource?.source ?? effectiveSrc,
@@ -2862,9 +2861,13 @@ void _openPlayer(PlayerScreen player) {
               if (isMobile) {
                 setState(() => _isTrailerLoading = true);
                 try {
-                  final directUrl = await YoutubeResolver.getDirectStreamUrl(_lastTrailerKey!);
+                  final videoId =
+                      YoutubeResolver.extractVideoId(_lastTrailerKey!);
+                  final directUrl = videoId == null
+                      ? null
+                      : await YoutubeResolver.getDirectStreamUrl(videoId);
                   if (directUrl != null && context.mounted) {
-                    final player = PlayerScreen(
+                    final player = PlayerRequest(
                       contentId: widget.title,
                       sourceUrl: directUrl,
                       source: 'YouTube',
@@ -3157,7 +3160,7 @@ void _openPlayer(PlayerScreen player) {
                                     final hist = ref.read(playbackHistoryStateProvider.notifier).getProgress(widget.title, currentSeason, epNum);
                                     final tapSource = epBundleVal?.sourceForIndex(index) ?? currentSource;
                                     final epThumb = ep?.thumbnail ?? tapSource?.thumbnail ?? '';
-                                    final player = PlayerScreen(
+                                    final player = PlayerRequest(
                                       contentId: widget.title,
                                       sourceUrl: _episodeUrlFor(ep, tapSource?.url ?? widget.url, tapSource?.source ?? (currentSource?.source ?? widget.source), ep?.number ?? index + 1),
                                       source: tapSource?.source ?? (currentSource?.source ?? widget.source),
@@ -3287,7 +3290,7 @@ void _openPlayer(PlayerScreen player) {
                                     final hist = ref.read(playbackHistoryStateProvider.notifier).getProgress(widget.title, currentSeason, epNumStr);
                                     final tapSource = epBundleVal?.sourceForNumber(epNum) ?? currentSource;
                                     final epThumb = ep?.thumbnail ?? tapSource?.thumbnail ?? '';
-                                    final player = PlayerScreen(
+                                    final player = PlayerRequest(
                                       contentId: widget.title,
                                       sourceUrl: _episodeUrlFor(ep, tapSource?.url ?? widget.url, tapSource?.source ?? (currentSource?.source ?? widget.source), epNum),
                                       source: tapSource?.source ?? (currentSource?.source ?? widget.source),
@@ -3353,7 +3356,7 @@ void _openPlayer(PlayerScreen player) {
                               isCompact: isCompact,
                               onTap: () {
                                 final epThumb = sp.thumbnail ?? spSource?.thumbnail ?? '';
-                                final player = PlayerScreen(
+                                final player = PlayerRequest(
                                   contentId: widget.title,
                                   sourceUrl: _episodeUrlFor(sp, spSource?.url ?? widget.url, spSource?.source ?? (currentSource?.source ?? widget.source), sp.number),
                                   source: spSource?.source ?? (currentSource?.source ?? widget.source),
@@ -3406,7 +3409,7 @@ void _openPlayer(PlayerScreen player) {
                               isCompact: isCompact,
                               onTap: () {
                                 final epThumb = sp.thumbnail ?? spSource?.thumbnail ?? '';
-                                final player = PlayerScreen(
+                                final player = PlayerRequest(
                                   contentId: widget.title,
                                   sourceUrl: _episodeUrlFor(sp, spSource?.url ?? widget.url, spSource?.source ?? (currentSource?.source ?? widget.source), sp.number),
                                   source: spSource?.source ?? (currentSource?.source ?? widget.source),

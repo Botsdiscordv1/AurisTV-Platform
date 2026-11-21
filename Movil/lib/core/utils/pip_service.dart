@@ -118,7 +118,7 @@ class PipService {
     });
   }
 
-  /// Notifica al nativo si el usuario está dentro de la pantalla del reproductor (PlayerScreen)
+  /// Notifica al nativo si el usuario está dentro de la pantalla del reproductor (watch)
   static Future<void> setPlayerActive(bool active) async {
     try {
       await _channel.invokeMethod('setPlayerActive', {'active': active});

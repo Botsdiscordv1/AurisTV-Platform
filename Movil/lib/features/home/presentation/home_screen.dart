@@ -398,18 +398,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     currentCategory: currentCategory,
                     onPlay: (item) => _openDetails(context, item, currentCategory),
                     onDetails: (item) => _openDetails(context, item, currentCategory),
-                    onTrailer: (item) {
+                    onTrailer: (item) async {
                       if (item.trailerKey == null || item.trailerKey!.isEmpty) return;
-                      final youtubeUrl = item.trailerKey!.startsWith('http')
-                          ? item.trailerKey!
-                          : 'https://www.youtube.com/watch?v=${item.trailerKey}';
+                      // El embed reproduce `<video>`/HLS: se resuelve el stream
+                      // directo de YouTube en vez de abrir su iframe.
+                      final videoId =
+                          YoutubeResolver.extractVideoId(item.trailerKey!);
+                      final directUrl = videoId == null
+                          ? null
+                          : await YoutubeResolver.getDirectStreamUrl(videoId);
+                      if (!context.mounted) return;
+                      if (directUrl == null || directUrl.isEmpty) {
+                        debugPrint('[Home] No se pudo resolver el tráiler ${item.trailerKey}');
+                        return;
+                      }
                       final posterParam = '&posterUrl=${Uri.encodeComponent(item.posterUrl ?? '')}&bannerUrl=${Uri.encodeComponent(item.bannerUrl ?? '')}';
-                      final uri = '/player/${Uri.encodeComponent(item.title)}'
+                      final uri = '/watch/${Uri.encodeComponent(item.title)}'
                           '?source=YouTube'
-                          '&url=${Uri.encodeComponent(youtubeUrl)}'
+                          '&url=${Uri.encodeComponent(directUrl)}'
                           '&episode=Trailer'
                           '&serverName=YouTube'
-                          '&language=Trailer'
+                          '&title=${Uri.encodeComponent(item.title)}'
                           '&totalEpisodes=1'
                           '&category=${item.type.name}'
                           '$posterParam';
