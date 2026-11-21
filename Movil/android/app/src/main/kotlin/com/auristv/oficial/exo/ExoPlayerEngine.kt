@@ -1,6 +1,8 @@
 package com.auristv.oficial.exo
 
 import android.content.Context
+import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import android.view.TextureView
@@ -51,6 +53,10 @@ class ExoPlayerEngine(
     private var player: ExoPlayer? = null
     private var httpDataSourceFactory: OkHttpDataSource.Factory? = null
     private var textureView: TextureView? = null
+
+    /** Sesión de audio propia para enganchar el boost (LoudnessEnhancer). */
+    private var audioSessionId = 0
+    private var loudnessEnhancer: LoudnessEnhancer? = null
 
     private var videoWidth = 0
     private var videoHeight = 0
@@ -106,6 +112,22 @@ class ExoPlayerEngine(
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
+
+        // Sesión de audio propia (antes de prepare): el boost 200% del
+        // fullscreen se aplica con un LoudnessEnhancer sobre esta sesión, sin
+        // tocar el volumen del sistema.
+        audioSessionId = try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.generateAudioSessionId()
+        } catch (_: Throwable) {
+            0
+        }
+        if (audioSessionId != 0) {
+            try {
+                p.setAudioSessionId(audioSessionId)
+            } catch (_: Throwable) {
+            }
+        }
 
         p.addListener(this)
         p.setAudioAttributes(
@@ -175,6 +197,33 @@ class ExoPlayerEngine(
         player?.volume = volume.coerceIn(0.0, 1.0).toFloat()
     }
 
+    /**
+     * Boost de volumen por encima del 100% para el fullscreen del embed.
+     *
+     * [gainMb] es la ganancia extra en milibelios (600 mB ≈ 200% percibido).
+     * No modifica el volumen del dispositivo: refuerza solo el audio del motor.
+     */
+    fun setBoost(enabled: Boolean, gainMb: Int = 600): Unit = onMain {
+        try {
+            if (enabled) {
+                val session = if (audioSessionId != 0) {
+                    audioSessionId
+                } else {
+                    player?.audioSessionId ?: 0
+                }
+                if (session == 0) return@onMain
+                val enhancer = loudnessEnhancer
+                    ?: LoudnessEnhancer(session).also { loudnessEnhancer = it }
+                enhancer.setTargetGain(gainMb.coerceIn(0, 1500))
+                enhancer.enabled = true
+            } else {
+                loudnessEnhancer?.enabled = false
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("AurisExoBoost", "setBoost failed", t)
+        }
+    }
+
     /** ExoPlayer no cambia el tono por separado sin un AudioProcessor; se ignora. */
     fun setPitch(@Suppress("UNUSED_PARAMETER") pitch: Double): Unit = Unit
 
@@ -207,6 +256,11 @@ class ExoPlayerEngine(
 
     fun dispose() {
         main.removeCallbacksAndMessages(null)
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Throwable) {
+        }
+        loudnessEnhancer = null
         player?.removeListener(this)
         player?.release()
         player = null

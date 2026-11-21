@@ -168,6 +168,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   /// liberarlo, así volver atrás sigue reproduciendo sin cortes.
   bool _adoptedExoEngine = false;
   String _adoptedStreamUrl = '';
+
+  /// El motor adoptado lo creó esta pantalla (no el watch): se libera al
+  /// terminar la sesión en vez de devolverlo a un watch inexistente.
+  bool _exoEngineOwnedBySession = false;
   VideoController? _controller;
   int _selectedTrackIndex = 0;
 
@@ -1325,14 +1329,31 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // ExoPlayer, el motor que está sonando. Adoptarlo evita re-extraer la
     // fuente, reabrir el stream y mostrar el spinner de "Conectando...".
     final bool hasRouteStream = widget.initialStreamUrl?.isNotEmpty == true;
-    final String handoffStream = widget.initialStreamUrl ?? '';
+    // Al volver de PiP el motor que dejó esta misma pantalla sigue siendo el
+    // activo: se adopta aunque dentro del fullscreen se hubiera cambiado de
+    // calidad (stream distinto al de la ruta), en vez de dejar dos motores
+    // sonando a la vez.
+    final bool handoffEngineLive = PlaybackHandoff.engine != null &&
+        identical(
+            PlaybackHandoff.engine, mobile_exo.AurisExoPlayer.active.value);
+    // Con el motor vivo se usa el stream que realmente está sonando (pudo
+    // cambiar de calidad dentro del fullscreen), no el de la ruta original.
+    final String handoffStream =
+        (handoffEngineLive && PlaybackHandoff.streamUrl.isNotEmpty)
+            ? PlaybackHandoff.streamUrl
+            : (widget.initialStreamUrl ?? '');
     // Solo se adopta si la cesión corresponde a ESTE stream (una cesión vieja
     // de otro episodio no debe reutilizarse).
     final bool handoffMatches = hasRouteStream &&
         (PlaybackHandoff.streamUrl.isEmpty ||
-            PlaybackHandoff.streamUrl == handoffStream);
+            PlaybackHandoff.streamUrl == handoffStream ||
+            handoffEngineLive);
     final mobile_exo.AurisExoPlayer? adoptedEngine =
         (_useExoEngine && handoffMatches) ? PlaybackHandoff.engine : null;
+    // Cesión de un player que no venía del watch (p. ej. dejada al entrar a
+    // PiP): el motor es de esta sesión y se libera al cerrarla.
+    final bool handoffOwnedBySession =
+        handoffMatches && PlaybackHandoff.disposeWhenReleased;
     final Map<String, String> handoffHeaders = handoffMatches
         ? (widget.initialStreamHeaders ?? PlaybackHandoff.headers)
         : const <String, String>{};
@@ -1485,6 +1506,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       if (adoptedEngine != null) {
         _exoPlayer = adoptedEngine;
         _adoptedExoEngine = true;
+        _exoEngineOwnedBySession = handoffOwnedBySession;
         _adoptedStreamUrl = handoffStream;
         PlaybackHandoff.adoptedByFullscreen = true;
         _setupExoListeners();
@@ -5464,20 +5486,33 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       _player = null;
     }
 
-    // Motor cedido por el watch: se devuelve en vez de liberarlo, así volver
-    // atrás retoma la reproducción sin reabrir el stream ni mostrar spinner.
+    // Motor cedido por el watch (o por un PiP anterior): se devuelve en vez de
+    // liberarlo, así volver atrás retoma la reproducción sin reabrir el stream
+    // ni mostrar spinner.
     final mobile_exo.AurisExoPlayer? exo = _exoPlayer;
     final Duration exoPosition = _enginePosition;
     _exoPlayer = null;
     if (exo != null) {
-      // Solo se devuelve si el motor sigue en el mismo stream que cedió el
-      // watch; si aquí se cambió de episodio, ese motor ya no le sirve.
-      if (_adoptedExoEngine && _currentStreamUrl == _adoptedStreamUrl) {
+      // Entrar a PiP desmonta esta pantalla (el builder de la app pasa a
+      // PipVideoContainer) pero el motor tiene que seguir sonando y pintando.
+      // Se deja en la cesión para que la ventana PiP monte su superficie y el
+      // remonte al salir lo vuelva a adoptar; sin esto el audio seguía y el
+      // vídeo nunca aparecía (se veía el póster del episodio).
+      final bool inPip = PipService.isPipMode.value;
+      // Solo se devuelve si el motor sigue en el mismo stream que se cedió; si
+      // aquí se cambió de episodio, ese motor ya no le sirve a nadie.
+      final bool sameHandedStream = _adoptedExoEngine &&
+          _adoptedStreamUrl.isNotEmpty &&
+          _currentStreamUrl == _adoptedStreamUrl;
+      final bool ownedBySession =
+          _adoptedExoEngine ? _exoEngineOwnedBySession : true;
+      if (inPip || (sameHandedStream && !ownedBySession)) {
         PlaybackHandoff.transfer(
           streamUrl: _currentStreamUrl,
           headers: _currentStreamHeaders,
           position: exoPosition,
           engine: exo,
+          disposeWhenReleased: ownedBySession,
         );
       } else {
         exo.dispose();

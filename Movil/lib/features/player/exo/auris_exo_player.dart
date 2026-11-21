@@ -225,6 +225,15 @@ class AurisExoPlayer {
   static int _nextId = 1;
   static bool _handlerInstalled = false;
 
+  /// Motor que está reproduciendo ahora mismo (el último abierto y aún vivo).
+  ///
+  /// Lo usa la ventana PiP: al entrar, el árbol se sustituye por
+  /// `PipVideoContainer` y la pantalla del reproductor se desmonta, pero el
+  /// motor nativo sigue sonando. Sin esta referencia el PiP no tenía superficie
+  /// que montar y caía al póster del episodio (vídeo estático).
+  static final ValueNotifier<AurisExoPlayer?> active =
+      ValueNotifier<AurisExoPlayer?>(null);
+
   bool _created = false;
   bool _disposed = false;
   bool _seeking = false;
@@ -276,6 +285,7 @@ class AurisExoPlayer {
   }) async {
     _installHandler();
     _instances[id] = this;
+    active.value = this;
     if (!_created) {
       _created = true;
       await _invoke('create');
@@ -314,6 +324,16 @@ class AurisExoPlayer {
 
   Future<void> setVolume(double volume) =>
       _invoke('setVolume', <String, Object?>{'volume': volume.clamp(0.0, 1.0)});
+
+  /// Boost de volumen por encima del 100% (LoudnessEnhancer nativo).
+  ///
+  /// Solo lo usa el fullscreen del embed y no toca el volumen del sistema:
+  /// [gainMb] son milibelios extra (600 mB ≈ 200% percibido).
+  Future<void> setBoost(bool enabled, {int gainMb = 600}) =>
+      _invoke('setBoost', <String, Object?>{
+        'enabled': enabled,
+        'gainMb': gainMb,
+      });
 
   /// ExoPlayer no separa tono de velocidad sin un AudioProcessor.
   Future<void> setPitch(double pitch) async {}
@@ -415,6 +435,7 @@ class AurisExoPlayer {
     if (_disposed) return;
     _disposed = true;
     _instances.remove(id);
+    if (identical(active.value, this)) active.value = null;
     _invoke('dispose');
     streams.dispose();
   }

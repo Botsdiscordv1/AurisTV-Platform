@@ -454,6 +454,13 @@ class MainActivity: AudioServiceFragmentActivity() {
                         engine.setVolume((args?.get("volume") as? Number)?.toDouble() ?: 1.0)
                         result.success(null)
                     }
+                    "setBoost" -> {
+                        engine.setBoost(
+                            enabled = args?.get("enabled") as? Boolean ?: false,
+                            gainMb = (args?.get("gainMb") as? Number)?.toInt() ?: 600,
+                        )
+                        result.success(null)
+                    }
                     "selectAudioTrack" -> {
                         engine.selectAudioTrack(
                             (args?.get("groupId") as? Number)?.toInt() ?: -1,

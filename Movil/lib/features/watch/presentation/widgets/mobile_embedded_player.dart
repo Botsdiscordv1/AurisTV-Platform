@@ -9,7 +9,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:auris_core/auris_core.dart';
 
+import '../../../../core/utils/pip_service.dart';
 import '../../../player/presentation/mobile_video_surface.dart';
+import '../../../player/presentation/widgets/player_option_sheets.dart';
 import '../../../player/exo/auris_exo_player.dart' as mobile_exo;
 import '../../../player/exo/exo_video_surface.dart';
 import '../../../player/exo/playback_handoff.dart';
@@ -36,11 +38,14 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
     this.synopsis,
     this.video720,
     this.video1080,
+    this.episodes = const <EpisodeInfo>[],
     this.isFullscreen = false,
     this.onExpand,
     this.onMinimize,
     this.onCast,
     this.onBack,
+    this.onEpisodeSelected,
+    this.onServerSelected,
   });
 
   final String contentId;
@@ -63,10 +68,14 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   final String? video720;
   final String? video1080;
 
+  /// Episodios ya cargados por el watch (hoja de episodios del embed).
+  final List<EpisodeInfo> episodes;
+
   /// Pantalla completa del watch: solo cambia el botón atrás y el de minimizar.
   final bool isFullscreen;
 
-  /// Abre el reproductor a pantalla completa (ruta /player de la plataforma).
+  /// Alterna la pantalla completa EN SITIO (la resuelve el watch con
+  /// `AdaptiveWatchLayout`): ni navega a otra ruta ni cede el motor.
   final VoidCallback? onExpand;
 
   /// Minimiza al MiniPlayer global.
@@ -78,6 +87,12 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   /// Botón atrás dentro del reproductor.
   final VoidCallback? onBack;
 
+  /// Episodio elegido en la hoja de episodios del embed (el watch navega).
+  final ValueChanged<EpisodeInfo>? onEpisodeSelected;
+
+  /// Servidor elegido en la hoja de servidores del embed (el watch navega).
+  final ValueChanged<SearchResult>? onServerSelected;
+
   @override
   ConsumerState<MobileEmbeddedPlayer> createState() =>
       _MobileEmbeddedPlayerState();
@@ -87,6 +102,17 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   Timer? _hideControlsTimer;
   String _lastOpenedUrl = '';
   Map<String, String> _lastOpenedHeaders = const <String, String>{};
+
+  /// Calidad activa del track actual ('auto' = mejor disponible).
+  String _currentQualityLabel = 'auto';
+
+  /// Volumen del motor 0..200. Por encima de 100 es el boost y solo se usa en
+  /// fullscreen; nunca toca el volumen del sistema.
+  double _playerVolume = 100.0;
+
+  /// Subtítulo activo emitido por el motor ('' si no hay).
+  String _cueText = '';
+  StreamSubscription? _cueSubscription;
   StreamSubscription? _posSubscription;
   StreamSubscription? _playSubscription;
   StreamSubscription? _bufSubscription;
@@ -146,10 +172,31 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _resolvedEpTitle = widget.episodeTitle;
     debugPrint('[PlayerEngine] MobileEmbeddedPlayer (Miniplayer) initializing with engine: ${mobile_exo.ExoPlayerConfig.useExoPlayer ? "exo (Media3)" : "media_kit (MPV)"}');
     if (mobile_exo.ExoPlayerConfig.useExoPlayer) {
-      // Solo se crea el motor: `widget.sourceUrl` es la página del servidor, no
-      // el stream. El `open()` real lo hace `_cargarEpisodioHlsSeguro` cuando el
-      // extract resuelve la URL reproducible (con sus cabeceras).
-      _exoPlayer ??= mobile_exo.AurisExoPlayer();
+      // Vuelta de PiP: el motor que quedó en la cesión sigue sonando (el watch
+      // se remontó, pero el engine nativo es el mismo). Se readopta en vez de
+      // crear otro y reabrir el stream: sin recarga ni doble audio.
+      final mobile_exo.AurisExoPlayer? handed = PlaybackHandoff.engine;
+      if (handed != null) {
+        _exoPlayer = handed;
+        _lastOpenedUrl = PlaybackHandoff.streamUrl.isNotEmpty
+            ? PlaybackHandoff.streamUrl
+            : widget.sourceUrl;
+        _lastOpenedHeaders = PlaybackHandoff.headers;
+        _position = handed.state.position;
+        if (handed.state.duration > Duration.zero) {
+          _duration = handed.state.duration;
+        }
+        _isPlaying = handed.state.playing;
+        if (_position > Duration.zero || _isPlaying) {
+          _hasLoadedFirstFrame = true;
+        }
+        PlaybackHandoff.clear();
+      } else {
+        // Solo se crea el motor: `widget.sourceUrl` es la página del servidor,
+        // no el stream. El `open()` real lo hace `_cargarEpisodioHlsSeguro`
+        // cuando el extract resuelve la URL reproducible (con sus cabeceras).
+        _exoPlayer ??= mobile_exo.AurisExoPlayer();
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -183,6 +230,11 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     if (widget.episodeTitle != oldWidget.episodeTitle) {
       _resolvedEpTitle = widget.episodeTitle;
     }
+    if (oldWidget.isFullscreen && !widget.isFullscreen) {
+      // El boost 200% solo vive en fullscreen: al volver al embed normal el
+      // motor baja a 100% sin tocar el volumen del sistema.
+      _applyEngineVolume(100.0, notify: false);
+    }
   }
 
   @override
@@ -195,17 +247,42 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _bufferDurationSub?.cancel();
     _durSubscription?.cancel();
     _completedSub?.cancel();
+    _cueSubscription?.cancel();
     _sleepTimer?.cancel();
-    // Con la reproducción cedida a `/player` el motor sigue vivo y sonando
-    // allí: pararlo aquí cortaba el audio del fullscreen. Al volver, el player
-    // grande devuelve la cesión y este widget vuelve a ser el dueño.
-    if (!PlaybackHandoff.adoptedByFullscreen) _exoPlayer?.stop();
+    // El motor puede sobrevivir al PiP/fullscreen: el boost no debe quedarse
+    // pegado al salir.
+    if (_isExoEngine) unawaited(_exoPlayer?.setBoost(false));
+    // Con la reproducción cedida a otra vista el motor sigue vivo y sonando
+    // allí: pararlo aquí cortaba el audio del fullscreen.
+    if (PlaybackHandoff.adoptedByFullscreen) {
+      super.dispose();
+      return;
+    }
+    final mobile_exo.AurisExoPlayer? exo = _exoPlayer;
+    if (exo != null && PipService.isPipMode.value) {
+      // PiP desmonta todo el árbol: el motor debe seguir sonando y pintando en
+      // la ventana. Se deja en la cesión para que este widget lo readopte al
+      // volver (initState), sin parar ni reabrir el stream.
+      PlaybackHandoff.transfer(
+        streamUrl:
+            _lastOpenedUrl.isNotEmpty ? _lastOpenedUrl : widget.sourceUrl,
+        headers: _lastOpenedHeaders,
+        position: exo.state.position,
+        engine: exo,
+      );
+    } else {
+      exo?.stop();
+    }
     super.dispose();
   }
 
   void _setupPlayerListeners() {
     if (mobile_exo.ExoPlayerConfig.useExoPlayer && _exoPlayer != null) {
       final exo = _exoPlayer!;
+      _cueSubscription?.cancel();
+      _cueSubscription = exo.streams.cueText.stream.listen((text) {
+        if (mounted && text != _cueText) setState(() => _cueText = text);
+      });
       _playSubscription?.cancel();
       _playSubscription = exo.streams.playing.stream.listen((playing) {
         if (!mounted) return;
@@ -374,20 +451,10 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _startHideTimer();
   }
 
-  /// Cambio a pantalla completa sin cortar nada: deja al player grande el
-  /// stream ya resuelto, sus headers, la posición real y (en exo) el motor que
-  /// está sonando, así no re-extrae la fuente ni muestra spinner.
-  void _expandToFullscreen() {
-    final String stream =
-        _lastOpenedUrl.isNotEmpty ? _lastOpenedUrl : widget.sourceUrl;
-    PlaybackHandoff.transfer(
-      streamUrl: stream,
-      headers: _lastOpenedHeaders,
-      position: _isExoEngine
-          ? (_exoPlayer?.state.position ?? _position)
-          : _position,
-      engine: _isExoEngine ? _exoPlayer : null,
-    );
+  /// Alterna la pantalla completa EN SITIO. El watch solo cambia el estado de
+  /// layout (`AdaptiveWatchLayout.isFullscreen`), así que este widget, su motor
+  /// y su superficie siguen montados: ni push a `/player` ni segundo audio.
+  void _toggleFullscreen() {
     widget.onExpand?.call();
   }
 
@@ -461,6 +528,235 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _engineSeek(target);
     _startHideTimer();
     _updateHistory(target.inMilliseconds, engineDuration.inMilliseconds);
+  }
+
+  /// Volumen del motor 0..200. >100 es el boost: solo en fullscreen y sin
+  /// tocar el volumen del sistema (exo usa LoudnessEnhancer; media_kit el
+  /// propio volumen del motor).
+  void _applyEngineVolume(double percent, {bool notify = true}) {
+    final double value = percent.clamp(0.0, 200.0);
+    if (notify && mounted) {
+      setState(() => _playerVolume = value);
+    } else {
+      _playerVolume = value;
+    }
+    if (_isExoEngine) {
+      final exo = _exoPlayer;
+      if (exo == null) return;
+      if (value > 100) {
+        unawaited(exo.setVolume(1.0));
+        unawaited(exo.setBoost(
+          true,
+          gainMb: (((value - 100) / 100) * 600).round(),
+        ));
+      } else {
+        unawaited(exo.setBoost(false));
+        unawaited(exo.setVolume(value / 100));
+      }
+    } else {
+      ref.read(activePlayerProvider).player?.setVolume(value);
+    }
+  }
+
+  List<QualityOption> get _currentQualities {
+    final active = ref.read(activePlayerProvider);
+    final tracks = active.availableTracks;
+    if (tracks.isEmpty) return const <QualityOption>[];
+    final idx = active.selectedTrackIndex;
+    return tracks[idx < tracks.length ? idx : 0].qualities;
+  }
+
+  void _openQualitySheet() {
+    final active = ref.read(activePlayerProvider);
+    final tracks = active.availableTracks;
+    if (tracks.isEmpty) return;
+    final idx = active.selectedTrackIndex;
+    final track = tracks[idx < tracks.length ? idx : 0];
+    final options = _currentQualities;
+    PlayerSheets.show(
+      context,
+      title: 'Calidad de video',
+      leading: PlayerSheetOption(
+        title: 'Automático',
+        subtitle: 'Mejor calidad disponible',
+        icon: AurisIcons.hd,
+        isCurrent: _currentQualityLabel == 'auto',
+        onTap: () => _applyQualityStream(track.url, track.headers, 'auto'),
+      ),
+      options: options
+          .map((q) => PlayerSheetOption(
+                title: q.label.isNotEmpty ? q.label : q.key,
+                subtitle: q.bandwidth != null
+                    ? '${(q.bandwidth! / 1000).round()} Kbps'
+                    : q.key,
+                icon: AurisIcons.hd,
+                isCurrent: _currentQualityLabel == q.key,
+                onTap: () => _applyQualityStream(q.url, q.headers, q.key),
+              ))
+          .toList(),
+    );
+  }
+
+  /// Cambia de calidad reabriendo el motor en la posición actual. No re-extrae
+  /// la fuente ni navega: el mismo player sigue montado.
+  void _applyQualityStream(
+    String url,
+    Map<String, String> headers,
+    String key,
+  ) {
+    if (url.isEmpty) return;
+    _lastOpenedUrl = url;
+    _lastOpenedHeaders = headers;
+    setState(() => _currentQualityLabel = key);
+    if (_isExoEngine) {
+      final exo = _exoPlayer;
+      if (exo == null) return;
+      unawaited(exo.open(
+        url,
+        headers: headers,
+        startAt: exo.state.position,
+        autoplay: true,
+      ));
+      // Reaplica volumen/boost por si el motor se recreó al reabrir.
+      _applyEngineVolume(_playerVolume, notify: false);
+      return;
+    }
+    final player = ref.read(activePlayerProvider).player;
+    if (player == null) return;
+    final pos = player.state.position;
+    unawaited(() async {
+      await player.open(Media(url, httpHeaders: headers));
+      if (pos > Duration.zero) await player.seek(pos);
+      _applyEngineVolume(_playerVolume, notify: false);
+    }());
+  }
+
+  void _openAudioSheet() {
+    final tracks =
+        _exoPlayer?.state.audioTracks ?? const <mobile_exo.ExoPlayerTrack>[];
+    if (tracks.isEmpty) return;
+    PlayerSheets.show(
+      context,
+      title: 'Audio',
+      options: tracks
+          .map((t) => PlayerSheetOption(
+                title: t.displayLabel,
+                subtitle: [t.language.toUpperCase(), t.codec]
+                    .where((e) => e.isNotEmpty)
+                    .join(' · '),
+                icon: AurisIcons.volumeHigh,
+                isCurrent: t.selected,
+                onTap: () => unawaited(_exoPlayer!.selectAudioTrack(t)),
+              ))
+          .toList(),
+    );
+  }
+
+  void _openSubtitleSheet() {
+    final state = _exoPlayer?.state;
+    final tracks =
+        state?.subtitleTracks ?? const <mobile_exo.ExoPlayerTrack>[];
+    PlayerSheets.show(
+      context,
+      title: 'Subtítulos',
+      leading: PlayerSheetOption(
+        title: 'Desactivados',
+        subtitle: 'Sin subtítulos',
+        icon: AurisIcons.subtitles,
+        isCurrent: state?.selectedSubtitle == null,
+        onTap: () => unawaited(_exoPlayer!.disableSubtitles()),
+      ),
+      options: tracks
+          .map((t) => PlayerSheetOption(
+                title: t.displayLabel,
+                subtitle: [t.language.toUpperCase(), t.codec]
+                    .where((e) => e.isNotEmpty)
+                    .join(' · '),
+                icon: AurisIcons.subtitles,
+                isCurrent: t.selected,
+                onTap: () => unawaited(_exoPlayer!.selectSubtitleTrack(t)),
+              ))
+          .toList(),
+    );
+  }
+
+  void _openServerSheet() {
+    final active = ref.read(activePlayerProvider);
+    if (active.availableSources.isEmpty) return;
+    // Un servidor puede aparecer varias veces (una por calidad/idioma): se
+    // muestra una entrada por nombre y se usa la primera opción.
+    final Map<String, SearchResult> servers = <String, SearchResult>{};
+    for (final s in active.availableSources) {
+      servers.putIfAbsent(simplifySourceName(s.source), () => s);
+    }
+    final current = simplifySourceName(widget.source);
+    final names = servers.keys.toList()
+      ..sort((a, b) => sourceDisplayRank(a).compareTo(sourceDisplayRank(b)));
+    PlayerSheets.show(
+      context,
+      title: 'Servidores',
+      options: names
+          .map((name) => PlayerSheetOption(
+                title: name,
+                subtitle: servers[name]!.quality.isNotEmpty
+                    ? servers[name]!.quality.toUpperCase()
+                    : 'Disponible',
+                icon: AurisIcons.server,
+                isCurrent: name == current,
+                onTap: () => widget.onServerSelected?.call(servers[name]!),
+              ))
+          .toList(),
+    );
+  }
+
+  void _openEpisodesSheet() {
+    final episodes = widget.episodes.isNotEmpty
+        ? widget.episodes
+        : ref.read(activePlayerProvider).availableEpisodes;
+    if (episodes.isEmpty) return;
+    final int current = int.tryParse(widget.episode ?? '') ?? -1;
+    PlayerSheets.show(
+      context,
+      title: 'Episodios',
+      options: episodes
+          .map((ep) => PlayerSheetOption(
+                title: 'E${ep.number}'
+                    '${(ep.title != null && ep.title!.isNotEmpty) ? ' · ${ep.title}' : ''}',
+                subtitle: ep.duration ??
+                    (ep.runtime != null ? '${ep.runtime} min' : ''),
+                icon: AurisIcons.episodes,
+                isCurrent: ep.number == current,
+                onTap: () => widget.onEpisodeSelected?.call(ep),
+              ))
+          .toList(),
+    );
+  }
+
+  Widget _settingsTile(
+    BuildContext sheetContext, {
+    required String icon,
+    required String title,
+    required String trailing,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      leading: AurisIcon(icon, color: Colors.white, size: 22),
+      title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 15)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(trailing, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right, color: Colors.white54, size: 18),
+        ],
+      ),
+      onTap: () {
+        Navigator.pop(sheetContext);
+        // Dejar que la hoja de ajustes cierre antes de abrir la siguiente.
+        Future.microtask(onTap);
+      },
+    );
   }
 
   Future<void> _cargarEpisodioHlsSeguro(String urlStream, Map<String, String> headers) async {
@@ -643,11 +939,18 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
               child: StatefulBuilder(
                 builder: (context, setSheetState) {
                   return SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
+                    // Con calidad/audio/subs/servidores/episodios/volumen la
+                    // hoja crece: en landscape debe poder desplazarse.
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(context).size.height * 0.85,
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 12, horizontal: 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                           // Top Pill Handle (YouTube Style)
                           Container(
                             width: 36,
@@ -682,6 +985,113 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                               _showSpeedSheet();
                             },
                           ),
+
+                          // Calidad de video (mismo dato que usa el player grande).
+                          if (_currentQualities.length > 1)
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.hd,
+                              title: 'Calidad',
+                              trailing: _currentQualityLabel == 'auto'
+                                  ? 'Auto'
+                                  : _currentQualityLabel,
+                              onTap: _openQualitySheet,
+                            ),
+
+                          // Pistas del motor nativo (solo exo las expone).
+                          if (_isExoEngine &&
+                              (_exoPlayer?.state.audioTracks.isNotEmpty ?? false))
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.volumeHigh,
+                              title: 'Audio',
+                              trailing: _exoPlayer?.state.selectedAudio?.displayLabel ??
+                                  'Auto',
+                              onTap: _openAudioSheet,
+                            ),
+                          if (_isExoEngine &&
+                              (_exoPlayer?.state.subtitleTracks.isNotEmpty ?? false))
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.subtitles,
+                              title: 'Subtítulos',
+                              trailing: _exoPlayer?.state.selectedSubtitle?.displayLabel ??
+                                  'Desactivados',
+                              onTap: _openSubtitleSheet,
+                            ),
+
+                          // Servidores y episodios: la sesión ya los tiene cargados.
+                          if (ref
+                              .read(activePlayerProvider)
+                              .availableSources
+                              .isNotEmpty)
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.server,
+                              title: 'Servidores',
+                              trailing: simplifySourceName(widget.source),
+                              onTap: _openServerSheet,
+                            ),
+                          if (widget.episodes.isNotEmpty ||
+                              ref
+                                  .read(activePlayerProvider)
+                                  .availableEpisodes
+                                  .isNotEmpty)
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.episodes,
+                              title: 'Episodios',
+                              trailing: 'E${widget.episode ?? '1'}',
+                              onTap: _openEpisodesSheet,
+                            ),
+
+                          // Volumen del motor, con boost 200% SOLO en fullscreen
+                          // (el embed normal sigue usando el volumen del sistema).
+                          if (widget.isFullscreen)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      AurisIcon(AurisIcons.volumeHigh,
+                                          color: Colors.white, size: 22),
+                                      const SizedBox(width: 16),
+                                      const Expanded(
+                                        child: Text('Volumen',
+                                            style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 15)),
+                                      ),
+                                      Text(
+                                        '${_playerVolume.round()}%'
+                                        '${_playerVolume > 100 ? ' · Boost' : ''}',
+                                        style: TextStyle(
+                                          color: _playerVolume > 100
+                                              ? AurisPalette.brand
+                                              : Colors.white54,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Slider(
+                                    value: _playerVolume,
+                                    min: 0,
+                                    max: 200,
+                                    divisions: 40,
+                                    activeColor: AurisPalette.brand,
+                                    label: '${_playerVolume.round()}%',
+                                    onChanged: (value) {
+                                      _applyEngineVolume(value);
+                                      setSheetState(() {});
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
 
                           // 2. Modo Ambiente (YouTube Ambient Mode Icon)
                           SwitchListTile(
@@ -728,7 +1138,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                               textAlign: TextAlign.center,
                             ),
                           ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -1042,6 +1453,42 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
           else
             Container(color: Colors.black),
 
+          // Subtítulos emitidos por el motor (pista de texto activa).
+          if (_cueText.isNotEmpty)
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: widget.isFullscreen ? 96 : 56,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      _cueText,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        shadows: [
+                          Shadow(
+                            offset: Offset(0, 1),
+                            blurRadius: 3,
+                            color: Colors.black87,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           // 1. Fase de Carga Inicial Única (Spinner sobre el video)
           if (isInitialLoading)
             const Center(
@@ -1328,7 +1775,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             child: BackdropFilter(
                               filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                               child: InkWell(
-                                onTap: _expandToFullscreen,
+                                onTap: _toggleFullscreen,
                                 borderRadius: BorderRadius.circular(20),
                                 child: Container(
                                   width: 36,
@@ -1343,7 +1790,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                                   ),
                                   child: Center(
                                     child: AurisIcon(
-                                      AurisIcons.expand,
+                                      widget.isFullscreen
+                                          ? AurisIcons.minimize
+                                          : AurisIcons.expand,
                                       color: Colors.white,
                                       size: 18,
                                     ),

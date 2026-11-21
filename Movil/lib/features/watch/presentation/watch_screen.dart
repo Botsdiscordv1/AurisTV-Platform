@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:collection/collection.dart';
@@ -8,7 +7,6 @@ import 'package:go_router/go_router.dart';
 import 'package:auris_core/auris_core.dart';
 import '../../../core/utils/pip_service.dart';
 import '../../cast/presentation/widgets/cast_picker_sheet.dart';
-import '../../player/exo/playback_handoff.dart';
 import 'widgets/mobile_embedded_player.dart';
 
 String _formatEpTitle(int epNumber, String? rawTitle) {
@@ -103,6 +101,11 @@ class WatchScreen extends ConsumerStatefulWidget {
 }
 
 class _WatchScreenState extends ConsumerState<WatchScreen> {
+  /// PiP sustituye todo el árbol por `PipVideoContainer`: al volver, el watch
+  /// se remonta. Esta bandera devuelve el fullscreen en sitio que había antes
+  /// de minimizar en vez de caer a la ficha.
+  static bool _restoreFullscreenAfterPip = false;
+
   bool _isLiked = false;
   bool _isDisliked = false;
   int _likeCount = 20412;
@@ -113,75 +116,73 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   bool _isFullscreen = false;
 
-  Future<void> _toggleFullscreen() async {
-    setState(() {
-      _isFullscreen = !_isFullscreen;
-    });
+  @override
+  void initState() {
+    super.initState();
+    // Vuelta de PiP: se reabre directamente en el fullscreen en sitio.
+    if (_restoreFullscreenAfterPip) {
+      _restoreFullscreenAfterPip = false;
+      _isFullscreen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      });
+    }
+  }
 
-    if (_isFullscreen) {
+  /// Pantalla completa EN SITIO: el mismo `MobileEmbeddedPlayer` (y su motor)
+  /// se expande dentro de `AdaptiveWatchLayout`; no se navega a `/player`, así
+  /// que no hay segundo reproductor ni recarga del stream.
+  Future<void> _toggleFullscreen() async {
+    final bool entering = !_isFullscreen;
+    setState(() => _isFullscreen = entering);
+
+    if (entering) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      // Fuera del fullscreen el watch vuelve a seguir al sensor (móvil
+      // vertical -> portrait, tablet horizontal -> landscape).
+      await SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
       ]);
     }
   }
 
-  void _navigateToFullscreen() {
-    final active = ref.read(activePlayerProvider);
-    // El watch ya tiene el stream resuelto y sonando: se manda tal cual para
-    // que `/player` no vuelva a extraer ni muestre spinner. La posición real
-    // la reporta el motor cedido (en exo el `Player` de media_kit no existe).
-    final int handoffPosMs = PlaybackHandoff.position.inMilliseconds;
-    final int currentPosMs =
-        handoffPosMs > 0 ? handoffPosMs : (active.player?.state.position.inMilliseconds ?? 0);
-    final String resolvedStream = PlaybackHandoff.streamUrl;
-    final Map<String, String> resolvedHeaders = PlaybackHandoff.headers;
-
-    final queryParams = <String, String>{
-      if (widget.sourceUrl.isNotEmpty) 'url': widget.sourceUrl,
-      if (widget.source.isNotEmpty) 'source': widget.source,
-      if (widget.episode != null) 'episode': widget.episode!,
-      if (widget.season != null) 'season': widget.season.toString(),
-      if (widget.serverName != null) 'serverName': widget.serverName!,
-      if (widget.category != null) 'category': widget.category!,
-      if (widget.title != null) 'title': widget.title!,
-      if (widget.metadataTitle != null) 'metadataTitle': widget.metadataTitle!,
-      if (widget.episodeTitle != null) 'episodeTitle': widget.episodeTitle!,
-      if (widget.posterUrl != null) 'posterUrl': widget.posterUrl!,
-      if (widget.bannerUrl != null) 'bannerUrl': widget.bannerUrl!,
-      if (widget.logoUrl != null) 'logoUrl': widget.logoUrl!,
-      if (widget.certification != null) 'certification': widget.certification!,
-      if (widget.video720 != null && widget.video720!.isNotEmpty) 'video720': widget.video720!,
-      if (widget.video1080 != null && widget.video1080!.isNotEmpty) 'video1080': widget.video1080!,
-      'startPosition': currentPosMs.toString(),
-      // Stream ya resuelto por el watch (cero re-extracción en `/player`).
-      if (resolvedStream.isNotEmpty && resolvedStream != widget.sourceUrl)
-        'stream': resolvedStream,
-      if (resolvedStream.isNotEmpty && resolvedStream != widget.sourceUrl && resolvedHeaders.isNotEmpty)
-        'streamHeaders': jsonEncode(resolvedHeaders),
-    };
-
-    final uri = Uri(
-      path: '/player/${widget.contentId}',
-      queryParameters: queryParams,
-    );
-
-    context.push(uri.toString());
-  }
-
   @override
   void dispose() {
+    final bool inPip = PipService.isPipMode.value;
     if (_isFullscreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      if (inPip) {
+        // PiP desmonta la pantalla: al volver se restaura el fullscreen en
+        // sitio y la orientación la devuelve `PipService.onPipChanged`.
+        _restoreFullscreenAfterPip = true;
+      } else {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.portraitDown,
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      }
     }
 
     // Si el usuario eligió minimizar explícitamente, pasar a miniplayer.
     // De lo contrario (Back normal), detener y cerrar el reproductor completamente.
     try {
       final active = ref.read(activePlayerProvider);
-      final bool inPip = PipService.isPipMode.value;
       if (_isMinimizing || inPip) {
         if (active.player?.state.playing == true) {
           ref.read(activePlayerProvider.notifier).setUiState(PlayerUIState.mini);
@@ -235,6 +236,32 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     );
 
     context.pushReplacement(uri.toString());
+  }
+
+  /// Cambio de servidor desde la hoja del embed: se reconstruye la ficha con
+  /// el nuevo origen conservando episodio, temporada y metadatos.
+  void _switchServer(SearchResult server) {
+    if (server.url.isEmpty) return;
+    final queryParams = <String, String>{
+      'url': server.url,
+      'source': server.source,
+      'episode': widget.episode ?? '1',
+      if (widget.season != null) 'season': widget.season.toString(),
+      'serverName': simplifySourceName(server.source),
+      if (widget.category != null) 'category': widget.category!,
+      if (widget.title != null) 'title': widget.title!,
+      if (widget.metadataTitle != null) 'metadataTitle': widget.metadataTitle!,
+      if (widget.episodeTitle != null) 'episodeTitle': widget.episodeTitle!,
+      if (widget.posterUrl != null) 'posterUrl': widget.posterUrl!,
+      if (widget.bannerUrl != null) 'bannerUrl': widget.bannerUrl!,
+      if (widget.logoUrl != null) 'logoUrl': widget.logoUrl!,
+      if (widget.certification != null) 'certification': widget.certification!,
+      if (widget.year != null) 'year': widget.year.toString(),
+    };
+    context.pushReplacement(
+      Uri(path: '/watch/${widget.contentId}', queryParameters: queryParams)
+          .toString(),
+    );
   }
 
   @override
@@ -331,8 +358,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       synopsis: realSynopsis,
       video720: widget.video720,
       video1080: widget.video1080,
+      episodes: epList,
       isFullscreen: _isFullscreen,
-      onExpand: _navigateToFullscreen,
+      onExpand: _toggleFullscreen,
+      onEpisodeSelected: _switchEpisode,
+      onServerSelected: _switchServer,
       onMinimize: _minimizeToMiniPlayer,
       onCast: () {
         showModalBottomSheet(
@@ -371,23 +401,20 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           } catch (_) {}
         }
       },
-      child: _isFullscreen
-          ? Scaffold(
-              backgroundColor: Colors.black,
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  playerWidget,
-                ],
-              ),
-            )
-          : Scaffold(
-              backgroundColor: Colors.black,
-              body: SafeArea(
-                bottom: false,
-                // Modo Ambiente: el halo lo pinta `AdaptiveWatchLayout` (misma
-                // capa que el escritorio); aquí no se envuelve nada.
-                child: Builder(builder: (context) {
+      // Un ÚNICO árbol para los dos modos: el fullscreen es un estado de
+      // `AdaptiveWatchLayout`, no otra pantalla. Así el reproductor conserva
+      // su `State`, su motor y su platform view (sin recarga ni segundo audio).
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          // En fullscreen el vídeo puede entrar en el notch y las barras.
+          top: !_isFullscreen,
+          left: !_isFullscreen,
+          right: !_isFullscreen,
+          bottom: false,
+          // Modo Ambiente: el halo lo pinta `AdaptiveWatchLayout` (misma
+          // capa que el escritorio); aquí no se envuelve nada.
+          child: Builder(builder: (context) {
                   // Modo ambiente: un solo ajuste (`settingsProvider`) y un solo
                   // dueño del halo (AdaptiveWatchLayout). Aquí solo se decide si
                   // está encendido y qué arte lo alimenta.
@@ -400,11 +427,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                           : widget.posterUrl;
 
                   final layout = AdaptiveWatchLayout(
+                    isFullscreen: _isFullscreen,
                     ambientArtUrl: isAmbientEnabled ? ambientArt : null,
-                    playerWidget: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: playerWidget,
-                    ),
+                    // El layout es el único dueño del tamaño del reproductor
+                    // (16:9 compacto / viewport en fullscreen).
+                    playerWidget: playerWidget,
                     metadataWidget: WatchEpisodeMetadata(
                       seriesTitle: seriesTitle,
                       episodeTitle: realEpTitle,

@@ -60,6 +60,13 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
   /// Offset actual del scroll, para mover el ambiente junto con el contenido.
   final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0);
 
+  /// Rama de layout de la última construcción SIN fullscreen. Al expandir se
+  /// fija esa rama: forzar landscape cambia el ancho y, si cruzara el umbral
+  /// de tablet/desktop, el reproductor cambiaría de rama y su `State` (motor
+  /// incluido) se recrearía — volvería la recarga y el segundo player.
+  bool _lastDesktopLayout = false;
+  bool _lastTabletLayout = false;
+
   @override
   void initState() {
     super.initState();
@@ -86,15 +93,22 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
   /// así que el halo ambiental se derrama por debajo en vez de a los lados (no
   /// hay sitio). Es la misma capa `AmbientGlow` + fundido que el escritorio,
   /// para que el modo ambiente sea un único efecto en todas las plataformas.
-  Widget _buildCompactPlayerStage(double width) {
+  Widget _buildCompactPlayerStage(double width, {double viewportHeight = 0}) {
     final String? art = widget.ambientArtUrl;
+    final bool full = widget.isFullscreen;
+    // En pantalla completa el escenario ocupa el viewport entero; el
+    // reproductor sigue siendo el MISMO widget en el MISMO slot (solo cambia
+    // la proporción), así su `State`, su motor y su platform view no se
+    // recrean y el cambio es instantáneo.
+    final double stageHeight =
+        full && viewportHeight > 0 ? viewportHeight : width * 9 / 16;
     final Widget player = AspectRatio(
-      aspectRatio: 16 / 9,
+      aspectRatio: stageHeight > 0 ? width / stageHeight : 16 / 9,
       child: widget.playerWidget,
     );
     if (art == null) return player;
 
-    final double playerHeight = width * 9 / 16;
+    final double playerHeight = stageHeight;
     final double spill = AmbientGlow.bleed;
     return Stack(
       clipBehavior: Clip.none,
@@ -104,7 +118,11 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
           right: -AmbientGlow.bleed,
           top: 0,
           height: playerHeight + spill,
-          child: IgnorePointer(
+          // El slot del halo se conserva en fullscreen (vacío) para no mover
+          // al reproductor de índice dentro del `Stack`.
+          child: full
+              ? const SizedBox.shrink()
+              : IgnorePointer(
             // Mismo tratamiento que la capa de escritorio: el color se disuelve
             // con una máscara de alfa en vez de quedar tapado por una capa
             // opaca, y `RepaintBoundary` compone antes de enmascarar.
@@ -147,9 +165,16 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
       builder: (context, constraints) {
         final double width = constraints.maxWidth;
         final double height = constraints.maxHeight;
-        final bool isDesktopWeb = width >= 1024;
-        final bool isTabletWidth = width >= 768 && width < 1024;
-        final bool isMobile = width < 768;
+        final bool isDesktopWeb =
+            widget.isFullscreen ? _lastDesktopLayout : width >= 1024;
+        final bool isTabletWidth = widget.isFullscreen
+            ? _lastTabletLayout
+            : (width >= 768 && width < 1024);
+        if (!widget.isFullscreen) {
+          _lastDesktopLayout = width >= 1024;
+          _lastTabletLayout = width >= 768 && width < 1024;
+        }
+        final bool isMobile = !isDesktopWeb && !isTabletWidth;
 
         // En escritorio (normal, sin teatro ni pantalla completa) el ambiente se
         // pinta a nivel de página, detrás del topbar: así su color tiñe la barra
@@ -180,7 +205,7 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
                 builder: (context) {
                   // Pantalla completa usa el layout de escritorio aunque la
                   // ventana sea angosta: el player debe ocupar todo el viewport.
-                  if (isDesktopWeb || widget.isFullscreen) {
+                  if (isDesktopWeb) {
                     final double stageHeight =
                         (height * 0.78).clamp(480.0, 850.0);
 
@@ -383,7 +408,14 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildCompactPlayerStage(width),
+                          _buildCompactPlayerStage(
+                            width,
+                            viewportHeight: height,
+                          ),
+                          // En fullscreen se omite el resto del layout: el
+                          // reproductor sigue en el índice 0 del `Column`, así
+                          // no se recrea su `State` ni el motor.
+                          if (!widget.isFullscreen)
                           Padding(
                             padding: const EdgeInsets.all(24),
                             child: Column(
@@ -413,8 +445,13 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // Reproductor 16:9 arriba con el halo ambiental
-                          // derramándose por debajo.
-                          _buildCompactPlayerStage(width),
+                          // derramándose por debajo (en fullscreen ocupa el
+                          // viewport y conserva su slot).
+                          _buildCompactPlayerStage(
+                            width,
+                            viewportHeight: height,
+                          ),
+                          if (!widget.isFullscreen)
                           Padding(
                             padding: const EdgeInsets.all(16),
                             child: Column(

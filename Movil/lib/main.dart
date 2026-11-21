@@ -17,6 +17,8 @@ import 'core/theme/app_theme.dart';
 import 'core/utils/pip_service.dart';
 import 'core/config/player_config.dart';
 import 'features/sports/sports_channel_launcher.dart';
+import 'features/player/exo/auris_exo_player.dart' as mobile_exo;
+import 'features/player/exo/exo_video_surface.dart';
 import 'features/player/presentation/mobile_video_surface.dart';
 import 'shared/widgets/min_width_wrapper.dart';
 // import 'features/windows/presentation/windows_web_wrapper.dart';
@@ -220,8 +222,21 @@ class PipVideoContainer extends ConsumerWidget {
       child: Center(
         child: AspectRatio(
           aspectRatio: 16 / 9,
-          child: useNative
-              ? ColoredBox(
+          // En exo no hay `Player` de media_kit: el que pinta y suena es el
+          // motor nativo, que sigue vivo aunque la pantalla del reproductor se
+          // haya desmontado. Se monta su superficie (y no el póster) para que
+          // el PiP no muestre un thumbnail estático con el audio por detrás.
+          child: ValueListenableBuilder<mobile_exo.AurisExoPlayer?>(
+            valueListenable: mobile_exo.AurisExoPlayer.active,
+            builder: (context, activeExo, _) {
+              if (mobile_exo.ExoPlayerConfig.useExoPlayer && activeExo != null) {
+                return ColoredBox(
+                  color: Colors.black,
+                  child: FittedExoVideoSurface(player: activeExo),
+                );
+              }
+              if (useNative) {
+                return ColoredBox(
                   color: Colors.black,
                   child: FittedMobileVideoSurface(
                     player: player,
@@ -242,21 +257,26 @@ class PipVideoContainer extends ConsumerWidget {
                       ));
                     },
                   ),
-                )
-              : controller != null
-                  ? Video(
-                      key: state.videoKey,
-                      controller: controller,
-                      fill: Colors.black,
-                      controls: NoVideoControls,
-                    )
-                  : (posterUrl != null
-                      ? Image.network(
-                          posterUrl,
-                          fit: BoxFit.cover,
-                          cacheWidth: 640,
-                        )
-                      : const SizedBox.shrink()),
+                );
+              }
+              if (controller != null) {
+                return Video(
+                  key: state.videoKey,
+                  controller: controller,
+                  fill: Colors.black,
+                  controls: NoVideoControls,
+                );
+              }
+              if (posterUrl != null) {
+                return Image.network(
+                  posterUrl,
+                  fit: BoxFit.cover,
+                  cacheWidth: 640,
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
         ),
       ),
     );

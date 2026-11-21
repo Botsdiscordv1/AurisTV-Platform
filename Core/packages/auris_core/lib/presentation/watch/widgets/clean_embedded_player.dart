@@ -11,9 +11,20 @@ import 'package:auris_core/auris_core.dart';
 import 'ambient_glow.dart';
 import '../ambient_video_provider.dart';
 import '../../../core/utils/video_ambient.dart';
+import '../../../core/utils/web_audio_boost.dart';
 import 'package:auris_core/core/config/brand_colors.dart';
 
-enum SettingsView { main, speed, sleepTimer, quality }
+enum SettingsView {
+  main,
+  speed,
+  sleepTimer,
+  quality,
+  audio,
+  subtitles,
+  servers,
+  episodes,
+  volume,
+}
 
 /// Reproductor de Video Embebido para WatchScreen en Web Desktop.
 /// 
@@ -61,12 +72,27 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.showBackButton,
     this.video720,
     this.video1080,
+    this.episodes = const <EpisodeInfo>[],
+    this.onEpisodeSelected,
+    this.onServerSelected,
+    this.isFullscreen = false,
   });
 
   final VoidCallback? onBack;
   final bool? showBackButton;
   final String? video720;
   final String? video1080;
+
+  /// Episodios ya cargados por la pantalla (hoja de episodios del embed).
+  final List<EpisodeInfo> episodes;
+
+  /// Episodio/servidor elegidos en el embed: los resuelve el watch, que
+  /// conserva temporada y metadatos al renavegar.
+  final ValueChanged<EpisodeInfo>? onEpisodeSelected;
+  final ValueChanged<SearchResult>? onServerSelected;
+
+  /// Pantalla completa: habilita el boost de volumen por encima del 100 %.
+  final bool isFullscreen;
 
   final String sourceUrl;
   final String source;
@@ -157,6 +183,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   double _lastNonZeroVolume = 100.0;
   bool _isVolumeHovered = false;
   bool _isVolumeDragging = false;
+  bool _boostActive = false;
   bool _isTimeHovered = false;
   bool _showRemainingTime = false;
 
@@ -469,6 +496,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     if (widget.sourceUrl != oldWidget.sourceUrl) {
       _loadSource();
     }
+    if (oldWidget.isFullscreen && !widget.isFullscreen && _volume > 100) {
+      // El boost solo vive en pantalla completa: al salir baja al 100 %.
+      _volume = 100;
+      _applyEngineVolume();
+    }
   }
 
   Future<void> _parseHlsVariantsIfNeeded(String url, Map<String, String> headers) async {
@@ -532,6 +564,9 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         await player.seek(currentPosition);
       }
       await player.play();
+      // Al reabrir, media_kit puede crear un <video> nuevo: se reengancha el
+      // boost a ese elemento si estaba activo.
+      if (_boostActive) applyWebAudioBoost(_volume / 100);
     } catch (e) {
       debugPrint('[CleanEmbeddedPlayer] _changeQuality error: $e');
     }
@@ -552,13 +587,118 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   }
 
   void _setVolume(double val) {
+    // 0..200: por encima de 100 es el boost y solo se permite en fullscreen.
+    final double max = widget.isFullscreen ? 200.0 : 100.0;
     setState(() {
-      _volume = val.clamp(0.0, 100.0);
+      _volume = val.clamp(0.0, max);
       if (_volume > 0) {
         _lastNonZeroVolume = _volume;
       }
-      ref.read(activePlayerProvider).player?.setVolume(_volume);
     });
+    _applyEngineVolume();
+  }
+
+  /// Aplica el volumen del motor (0..200).
+  ///
+  /// Hasta 100 es el volumen normal. Por encima, en Web el `<video>` se queda
+  /// al 100 % y la ganancia extra se hace con WebAudio; media_kit en
+  /// escritorio acepta el valor directo. Nunca se toca el volumen del sistema.
+  void _applyEngineVolume() {
+    final player = ref.read(activePlayerProvider).player;
+    final double target =
+        widget.isFullscreen ? _volume : _volume.clamp(0.0, 100.0);
+    if (target <= 100) {
+      player?.setVolume(target);
+      if (_boostActive) {
+        applyWebAudioBoost(1.0);
+        _boostActive = false;
+      }
+      return;
+    }
+    player?.setVolume(100);
+    if (kIsWeb) {
+      applyWebAudioBoost(target / 100);
+    } else {
+      player?.setVolume(target);
+    }
+    _boostActive = true;
+  }
+
+  List<AudioTrack> get _audioTracks {
+    final tracks = ref.read(activePlayerProvider).player?.state.tracks;
+    if (tracks == null) return const <AudioTrack>[];
+    return tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+  }
+
+  List<SubtitleTrack> get _subtitleTracks {
+    final tracks = ref.read(activePlayerProvider).player?.state.tracks;
+    if (tracks == null) return const <SubtitleTrack>[];
+    return tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+  }
+
+  String _audioLabel(AudioTrack t) {
+    final String title = t.title?.trim() ?? '';
+    if (title.isNotEmpty) return title;
+    final String lang = t.language?.trim() ?? '';
+    return lang.isNotEmpty ? lang.toUpperCase() : t.id;
+  }
+
+  String _subtitleLabel(SubtitleTrack t) {
+    final String title = t.title?.trim() ?? '';
+    if (title.isNotEmpty) return title;
+    final String lang = t.language?.trim() ?? '';
+    return lang.isNotEmpty ? lang.toUpperCase() : t.id;
+  }
+
+  bool _isSelectedAudio(AudioTrack t) {
+    final cur = ref.read(activePlayerProvider).player?.state.track.audio;
+    return cur != null && cur.id == t.id;
+  }
+
+  bool _isSelectedSubtitle(SubtitleTrack t) {
+    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
+    return cur != null && cur.id == t.id;
+  }
+
+  bool get _isSubtitlesOff {
+    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
+    return cur == null || cur.id == 'no' || cur.id == 'auto';
+  }
+
+  String get _selectedAudioLabel {
+    final cur = ref.read(activePlayerProvider).player?.state.track.audio;
+    return cur == null ? 'Auto' : _audioLabel(cur);
+  }
+
+  String get _selectedSubtitleLabel {
+    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
+    if (cur == null || cur.id == 'no' || cur.id == 'auto') {
+      return 'Desactivados';
+    }
+    return _subtitleLabel(cur);
+  }
+
+  List<EpisodeInfo> get _episodes {
+    if (widget.episodes.isNotEmpty) return widget.episodes;
+    return ref.read(activePlayerProvider).availableEpisodes;
+  }
+
+  /// Un servidor por nombre (puede venir repetido por idioma/calidad).
+  Map<String, SearchResult> get _serverGroups {
+    final sources = ref.read(activePlayerProvider).availableSources;
+    final Map<String, SearchResult> groups = <String, SearchResult>{};
+    for (final s in sources) {
+      groups.putIfAbsent(simplifySourceName(s.source), () => s);
+    }
+    final names = groups.keys.toList()
+      ..sort((a, b) => sourceDisplayRank(a).compareTo(sourceDisplayRank(b)));
+    return <String, SearchResult>{
+      for (final name in names) name: groups[name]!,
+    };
   }
 
   void _toggleMute() {
@@ -788,6 +928,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _compSub?.cancel();
     _widthSub?.cancel();
     _heightSub?.cancel();
+    if (_boostActive) applyWebAudioBoost(1.0);
     super.dispose();
   }
 
@@ -1326,8 +1467,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                             hoverColor: Colors.transparent,
                                                             splashColor: Colors.transparent,
                                                             highlightColor: Colors.transparent,
-                                                            icon: _YouTubeVolumeIcon(
-                                                              volume: _volume,
+                                                                                                                          icon: _YouTubeVolumeIcon(
+                                                              volume: _volume.clamp(0.0, 100.0),
                                                               size: 23,
                                                             ),
                                                             onPressed: () {
@@ -1349,7 +1490,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                                 width: 76.0,
                                                                 child: (_isVolumeExpanded)
                                                                     ? _YouTubeVolumeSlider(
-                                                                        volume: _volume,
+                                                                        volume: _volume.clamp(0.0, 100.0),
                                                                         onVolumeChanged: (val) {
                                                                           _setVolume(val);
                                                                           _startHideTimer();
@@ -1859,9 +2000,17 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               ],
             ),
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            // Con audio/subtítulos/servidores/episodios/volumen la lista crece:
+            // en players pequeños (tablet, fullscreen de móvil) debe poder
+            // desplazarse en vez de desbordar.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                 if (_settingsView == SettingsView.main) ...[
                   // 1. Iluminación cinematográfica (Modo Ambiente YouTube)
                   _buildSettingsTile(
@@ -1883,16 +2032,32 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                     ),
                   ),
 
-              // 2. Subtítulos
-              _buildSettingsTile(
-                customSvgIcon: AurisIcons.subtitles,
-                title: 'Subtítulos',
-                trailingText: widget.currentSubtitleLabel ?? 'Español - es',
-                onTap: () {
-                  setState(() => _showSettingsPanel = false);
-                  widget.onSubtitlesPressed?.call();
-                },
-              ),
+              // 2. Audio (pistas reales del motor).
+              if (_audioTracks.length > 1)
+                _buildSettingsTile(
+                  customSvgIcon: AurisIcons.volumeHigh,
+                  title: 'Audio',
+                  trailingText: _selectedAudioLabel,
+                  onTap: () => setState(() => _settingsView = SettingsView.audio),
+                ),
+
+              // 2b. Subtítulos: pistas del motor o se delega a la plataforma.
+              if (_subtitleTracks.isNotEmpty ||
+                  widget.onSubtitlesPressed != null)
+                _buildSettingsTile(
+                  customSvgIcon: AurisIcons.subtitles,
+                  title: 'Subtítulos',
+                  trailingText:
+                      widget.currentSubtitleLabel ?? _selectedSubtitleLabel,
+                  onTap: () {
+                    if (_subtitleTracks.isNotEmpty) {
+                      setState(() => _settingsView = SettingsView.subtitles);
+                    } else {
+                      setState(() => _showSettingsPanel = false);
+                      widget.onSubtitlesPressed?.call();
+                    }
+                  },
+                ),
 
               // 3. Temporizador de apagado (YouTube Sleep Timer)
               _buildSettingsTile(
@@ -1931,6 +2096,32 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                     }
                   },
                 ),
+              // 6. Servidores y episodios: la sesión ya los tiene cargados.
+              if (_serverGroups.isNotEmpty)
+                _buildSettingsTile(
+                  customSvgIcon: AurisIcons.server,
+                  title: 'Servidores',
+                  trailingText: simplifySourceName(widget.source),
+                  onTap: () => setState(() => _settingsView = SettingsView.servers),
+                ),
+              if (_episodes.isNotEmpty)
+                _buildSettingsTile(
+                  customSvgIcon: AurisIcons.episodes,
+                  title: 'Episodios',
+                  trailingText: 'E${widget.episode ?? '1'}',
+                  onTap: () =>
+                      setState(() => _settingsView = SettingsView.episodes),
+                ),
+
+              // 7. Volumen con boost 200 % (solo en pantalla completa).
+              if (widget.isFullscreen)
+                _buildSettingsTile(
+                  customSvgIcon: AurisIcons.volumeHigh,
+                  title: 'Volumen',
+                  trailingText:
+                      '${_volume.round()}%${_volume > 100 ? ' · Boost' : ''}',
+                  onTap: () => setState(() => _settingsView = SettingsView.volume),
+                ),
             ] else if (_settingsView == SettingsView.quality) ...[
               _buildSubMenuHeader(
                 title: 'Calidad de video',
@@ -1950,6 +2141,143 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   onTap: () => _changeQuality(quality.key),
                 );
               }),
+            ] else if (_settingsView == SettingsView.audio) ...[
+              _buildSubMenuHeader(
+                title: 'Audio',
+                onBack: () => setState(() => _settingsView = SettingsView.main),
+              ),
+              ..._audioTracks.map((track) {
+                return _buildSubMenuOption(
+                  label: _audioLabel(track),
+                  isSelected: _isSelectedAudio(track),
+                  onTap: () {
+                    ref.read(activePlayerProvider).player?.setAudioTrack(track);
+                    setState(() => _settingsView = SettingsView.main);
+                  },
+                );
+              }),
+            ] else if (_settingsView == SettingsView.subtitles) ...[
+              _buildSubMenuHeader(
+                title: 'Subtítulos',
+                onBack: () => setState(() => _settingsView = SettingsView.main),
+              ),
+              _buildSubMenuOption(
+                label: 'Desactivados',
+                isSelected: _isSubtitlesOff,
+                onTap: () {
+                  ref
+                      .read(activePlayerProvider)
+                      .player
+                      ?.setSubtitleTrack(SubtitleTrack.no());
+                  setState(() => _settingsView = SettingsView.main);
+                },
+              ),
+              ..._subtitleTracks.map((track) {
+                return _buildSubMenuOption(
+                  label: _subtitleLabel(track),
+                  isSelected: _isSelectedSubtitle(track),
+                  onTap: () {
+                    ref
+                        .read(activePlayerProvider)
+                        .player
+                        ?.setSubtitleTrack(track);
+                    setState(() => _settingsView = SettingsView.main);
+                  },
+                );
+              }),
+            ] else if (_settingsView == SettingsView.servers) ...[
+              _buildSubMenuHeader(
+                title: 'Servidores',
+                onBack: () => setState(() => _settingsView = SettingsView.main),
+              ),
+              ..._serverGroups.entries.map((entry) {
+                return _buildSubMenuOption(
+                  label: entry.key,
+                  isSelected:
+                      simplifySourceName(widget.source) == entry.key,
+                  onTap: () {
+                    setState(() {
+                      _settingsView = SettingsView.main;
+                      _showSettingsPanel = false;
+                    });
+                    widget.onServerSelected?.call(entry.value);
+                  },
+                );
+              }),
+            ] else if (_settingsView == SettingsView.episodes) ...[
+              _buildSubMenuHeader(
+                title: 'Episodios',
+                onBack: () => setState(() => _settingsView = SettingsView.main),
+              ),
+              ..._episodes.map((ep) {
+                final bool hasTitle = ep.title?.isNotEmpty ?? false;
+                return _buildSubMenuOption(
+                  label: 'E${ep.number}${hasTitle ? ' · ${ep.title}' : ''}',
+                  isSelected: ep.number.toString() == (widget.episode ?? ''),
+                  onTap: () {
+                    setState(() {
+                      _settingsView = SettingsView.main;
+                      _showSettingsPanel = false;
+                    });
+                    widget.onEpisodeSelected?.call(ep);
+                  },
+                );
+              }),
+            ] else if (_settingsView == SettingsView.volume) ...[
+              _buildSubMenuHeader(
+                title: 'Volumen',
+                onBack: () => setState(() => _settingsView = SettingsView.main),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          'Nivel',
+                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${_volume.round()}%'
+                          '${_volume > 100 ? ' · Boost' : ''}',
+                          style: TextStyle(
+                            color: _volume > 100
+                                ? AurisPalette.brand
+                                : Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: AurisPalette.brand,
+                        thumbColor: AurisPalette.brand,
+                        overlayColor:
+                            AurisPalette.brand.withValues(alpha: 0.15),
+                        trackHeight: 3,
+                      ),
+                      child: Slider(
+                        value: _volume,
+                        min: 0,
+                        max: 200,
+                        divisions: 40,
+                        label: '${_volume.round()}%',
+                        onChanged: _setVolume,
+                      ),
+                    ),
+                    const Text(
+                      'Por encima del 100 % se aplica el boost del reproductor '
+                      '(solo en pantalla completa).',
+                      style: TextStyle(color: Colors.white38, fontSize: 10),
+                    ),
+                  ],
+                ),
+              ),
             ] else if (_settingsView == SettingsView.speed) ...[
               _buildSubMenuHeader(
                 title: 'Velocidad de reproducción',
@@ -1997,11 +2325,13 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               }),
             ],
           ],
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-    ),
-    ),
-    );
+        ),
+        );
   }
 
   void _setSleepTimer(int minutes, String label) {

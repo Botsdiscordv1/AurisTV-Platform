@@ -297,6 +297,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       showBackButton: _isFullscreen ? true : null,
       video720: widget.video720,
       video1080: widget.video1080,
+      episodes: episodesList,
+      onEpisodeSelected: effectiveOnSelected,
+      onServerSelected: _handleServerSelected,
+      isFullscreen: _isFullscreen,
     );
 
     return Stack(
@@ -420,6 +424,37 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       bannerUrl: widget.bannerUrl,
       logoUrl: widget.logoUrl,
       episodeTitle: ep.title,
+      certification: widget.certification,
+      year: widget.year,
+      video720: widget.video720,
+      video1080: widget.video1080,
+      skipResume: widget.skipResume,
+      isLive: widget.isLive,
+    );
+    context.pushReplacement(uri);
+  }
+
+  /// Cambio de servidor desde la hoja del embed: renavega con el nuevo origen
+  /// conservando episodio, temporada y metadatos (igual que el player grande).
+  void _handleServerSelected(SearchResult server) {
+    if (server.url.isEmpty) return;
+    setState(() {
+      _lastOpenedUrl = '';
+    });
+    final uri = UrlUtils.buildPlayerUri(
+      title: widget.title ?? widget.metadataTitle ?? '',
+      contentId: widget.contentId,
+      episode: widget.episode ?? '1',
+      source: server.source,
+      url: server.url,
+      season: widget.season,
+      serverName: simplifySourceName(server.source),
+      category: widget.category,
+      totalEpisodes: widget.totalEpisodes,
+      posterUrl: widget.posterUrl,
+      bannerUrl: widget.bannerUrl,
+      logoUrl: widget.logoUrl,
+      episodeTitle: widget.episodeTitle,
       certification: widget.certification,
       year: widget.year,
       video720: widget.video720,

@@ -26,6 +26,11 @@ class PlaybackHandoff {
   /// no debe pararlo en su dispose (seguiría sonando allí).
   static bool adoptedByFullscreen = false;
 
+  /// El motor lo creó la pantalla completa (no lo cedió el watch). Si se deja
+  /// aquí al entrar a PiP, al terminar la sesión hay que liberarlo en vez de
+  /// devolverlo a un watch que no existe.
+  static bool disposeWhenReleased = false;
+
   static bool get hasStream => streamUrl.isNotEmpty;
 
   static void transfer({
@@ -33,17 +38,20 @@ class PlaybackHandoff {
     required Map<String, String> headers,
     required Duration position,
     AurisExoPlayer? engine,
+    bool disposeWhenReleased = false,
   }) {
     PlaybackHandoff.engine = engine;
     PlaybackHandoff.streamUrl = streamUrl;
     PlaybackHandoff.headers = headers;
     PlaybackHandoff.position = position;
+    PlaybackHandoff.disposeWhenReleased = disposeWhenReleased;
     PlaybackHandoff.adoptedByFullscreen = false;
   }
 
   static void clear() {
     engine = null;
     adoptedByFullscreen = false;
+    disposeWhenReleased = false;
     streamUrl = '';
     headers = const <String, String>{};
     position = Duration.zero;
