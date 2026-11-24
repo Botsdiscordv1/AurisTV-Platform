@@ -114,6 +114,10 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
   yt.YoutubePlayerController? _ytController;
   StreamSubscription? _ytSubscription;
 
+  /// Android/TV: iframe oficial en WebView (`YoutubeIframeView`), el mismo que
+  /// usa el móvil desde que dejó de depender de `YoutubeResolver`.
+  YoutubeIframeController? _iframeController;
+
   Player? _nativePlayer;
   VideoController? _nativeVideoController;
   StreamSubscription? _nativeSubscription;
@@ -335,6 +339,20 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
 
     _disposeController();
 
+    // Android/TV: iframe oficial en WebView. Es el camino que arregló los
+    // tráilers en móvil: no pasa por `YoutubeResolver` ni por los clientes de
+    // InnerTube (poToken / SABR), que devolvían 403 intermitentes.
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _iframeController = YoutubeIframeController();
+      if (mounted) {
+        setState(() {
+          _showTrailerLayer = true;
+          _videoReady = false;
+        });
+      }
+      return;
+    }
+
     if (kIsWeb) {
       final ctrl = yt.YoutubePlayerController(
         params: yt.YoutubePlayerParams(
@@ -456,6 +474,9 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
     _ytSubscription = null;
     _ytController?.close();
     _ytController = null;
+
+    _iframeController?.dispose();
+    _iframeController = null;
 
     _nativeSubscription?.cancel();
     _nativeSubscription = null;
@@ -594,10 +615,11 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
           // 1. Fondo de imagen con crossfade cinemático
           _buildBackgroundLayer(bgItem),
 
-          // 2. Capa de tráiler si está activo
-          if (_ytController != null && _showTrailerLayer)
-            _buildTrailerLayer(screenWidth),
-          if (_nativeVideoController != null && _showTrailerLayer)
+          // 2. Capa de tráiler si está activo (Web, iframe Android/TV o nativo)
+          if ((_ytController != null ||
+                  _iframeController != null ||
+                  _nativeVideoController != null) &&
+              _showTrailerLayer)
             _buildTrailerLayer(screenWidth),
           
           // 3. Gradientes cinematográficos idénticos a Netflix TV
@@ -703,6 +725,23 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
         controller: _ytController!,
         aspectRatio: 16 / 9,
       );
+    } else if (_iframeController != null) {
+      // `cover` escala por la relación real del tráiler (16:9 anime, 2.39 cine)
+      // y `hideChrome` recorta la barra de título de YouTube.
+      playerWidget = YoutubeIframeView(
+        key: ValueKey('yt_iframe_${_currentBackgroundItem.trailerKey}'),
+        videoId: _currentBackgroundItem.trailerKey ?? '',
+        controller: _iframeController,
+        autoplay: true,
+        muted: ref.read(heroBannerMutedProvider),
+        showControls: false,
+        cover: true,
+        hideChrome: true,
+        onReady: () {
+          if (mounted) setState(() => _videoReady = true);
+        },
+        onEnded: _stopCycle,
+      );
     } else {
       playerWidget = Video(
         key: ValueKey('native_${_currentBackgroundItem.trailerKey}'),
@@ -712,11 +751,15 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
       );
     }
 
+    // La platform view del WebView no se pinta si el `AnimatedOpacity` está en
+    // 0, así que con iframe la capa se monta visible desde el principio.
+    final bool isIframeLayer = _iframeController != null;
+
     return Positioned(
       top: 0, bottom: 0, right: 0,
       width: screenWidth * 0.8,
       child: AnimatedOpacity(
-        opacity: _videoReady ? 1.0 : 0.0,
+        opacity: (isIframeLayer || _videoReady) ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 800),
         child: Stack(
           fit: StackFit.expand,
@@ -724,14 +767,16 @@ class HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObser
             IgnorePointer(
               ignoring: true,
               child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.center,
-                  minWidth: playerWidth,
-                  maxWidth: playerWidth,
-                  minHeight: playerHeight,
-                  maxHeight: playerHeight,
-                  child: playerWidget,
-                ),
+                child: isIframeLayer
+                    ? playerWidget
+                    : OverflowBox(
+                        alignment: Alignment.center,
+                        minWidth: playerWidth,
+                        maxWidth: playerWidth,
+                        minHeight: playerHeight,
+                        maxHeight: playerHeight,
+                        child: playerWidget,
+                      ),
               ),
             ),
             if (kIsWeb)

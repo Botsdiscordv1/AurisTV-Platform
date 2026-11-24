@@ -20,6 +20,9 @@ dependencies:
   flutter_svg: ^2.0.10+1
   reicon_flutter: ^1.0.1
   youtube_player_iframe: ^5.1.2
+  # WebView del iframe oficial de YouTube (tráileres en Android)
+  webview_flutter: ^4.4.2
+  webview_flutter_android: ^3.10.1
   youtube_explode_dart: ^2.2.0
   pointer_interceptor: ^0.10.1+1
   visibility_detector: ^0.4.0+2

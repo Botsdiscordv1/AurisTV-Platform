@@ -1016,7 +1016,7 @@ class _ThemeCardState extends State<_ThemeCard> {
             String url720 = widget.theme.video720 ?? '';
             String url1080 = widget.theme.video1080 ?? '';
 
-            // Senior Web Fix: Para evitar colisiones y doble inicialización de audio en Web con media_kit,
+            // Para evitar colisiones y doble inicialización del motor de audio,
             // abrimos la pantalla directamente pasándole los metadatos correctos sin pasar por la precarga redundante.
             // UrlUtils.openPlayer lo abre en la ruta limpia `/watch` (URL compartible).
             final player = PlayerRequest(

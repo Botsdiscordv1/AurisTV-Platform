@@ -48,6 +48,42 @@ class HlsVariantParser {
     return const [];
   }
 
+  /// `true` si la playlist de un directo conserva segmentos detrás del borde
+  /// en vivo (DVR): `VOD`/`EVENT`, `#EXT-X-ENDLIST` o una ventana de al menos
+  /// dos minutos. Sin eso no tiene sentido mostrar timeline en un Live.
+  static bool playlistAllowsRewind(String playlist) {
+    if (playlist.contains('#EXT-X-ENDLIST')) return true;
+    final type = RegExp(r'#EXT-X-PLAYLIST-TYPE:\s*(\w+)', caseSensitive: false)
+        .firstMatch(playlist)
+        ?.group(1)
+        ?.toUpperCase();
+    if (type == 'VOD' || type == 'EVENT') return true;
+    var seconds = 0.0;
+    for (final m in RegExp(r'#EXTINF:\s*([0-9.]+)').allMatches(playlist)) {
+      seconds += double.tryParse(m.group(1) ?? '') ?? 0;
+    }
+    return seconds >= 120;
+  }
+
+  /// Descarga una playlist de media (URL de una variante, no el maestro) y
+  /// decide si permite retroceder. Ante error/CORS devuelve `false`: en Live
+  /// es preferible no mostrar timeline a mostrar una que no funciona.
+  static Future<bool> allowsRewind(
+    String playlistUrl, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    if (!isHlsUrl(playlistUrl)) return false;
+    try {
+      final response =
+          await http.get(Uri.parse(playlistUrl), headers: headers).timeout(timeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) return false;
+      return playlistAllowsRewind(response.body);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Parsea el contenido en texto de un master playlist HLS.
   static List<QualityOption> parse(
     String manifestContent, {

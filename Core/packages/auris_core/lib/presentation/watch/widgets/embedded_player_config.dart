@@ -35,10 +35,10 @@ bool isEmbeddedTouchInput(EmbeddedInputMode mode) {
 
 /// Pinta la capa de vídeo del reproductor embebido.
 ///
-/// Con `null` el player usa la textura de `media_kit` (`Video`), que es lo que
-/// hace Web/Desktop. Android puede inyectar aquí una superficie nativa
-/// (`FittedMobileVideoSurface`) sin duplicar los controles ni el estado del
-/// player.
+/// Con `null` el player usa la superficie del motor activo: el `<video>` de
+/// Shaka en Web o la textura de `media_kit` (`Video`) en escritorio. Android
+/// puede inyectar aquí una superficie nativa (`FittedMobileVideoSurface`) sin
+/// duplicar los controles ni el estado del player.
 typedef EmbeddedVideoLayerBuilder = Widget Function(
   BuildContext context, {
   required Player player,

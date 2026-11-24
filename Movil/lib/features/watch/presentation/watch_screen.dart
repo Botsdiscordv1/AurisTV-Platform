@@ -76,6 +76,8 @@ class WatchScreen extends ConsumerStatefulWidget {
     this.video1080,
     this.isLive = false,
     this.initialHeaders,
+    this.liveVariants = const <QualityOption>[],
+    this.liveCanSeek = false,
   });
 
   final String contentId;
@@ -103,6 +105,12 @@ class WatchScreen extends ConsumerStatefulWidget {
 
   /// Cabeceras exigidas por el CDN del stream directo (p. ej. `Referer`).
   final Map<String, String>? initialHeaders;
+
+  /// Variantes del manifiesto maestro de un evento Live (menú de calidad).
+  final List<QualityOption> liveVariants;
+
+  /// El directo guarda segmentos detrás del borde en vivo (DVR).
+  final bool liveCanSeek;
 
   @override
   ConsumerState<WatchScreen> createState() => _WatchScreenState();
@@ -369,6 +377,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       episodes: epList,
       isLive: widget.isLive,
       initialHeaders: widget.initialHeaders,
+      liveVariants: widget.liveVariants,
+      liveCanSeek: widget.liveCanSeek,
       isFullscreen: _isFullscreen,
       onExpand: _toggleFullscreen,
       onEpisodeSelected: _switchEpisode,

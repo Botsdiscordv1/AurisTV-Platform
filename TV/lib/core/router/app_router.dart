@@ -345,6 +345,31 @@ final GoRouter appRouter = GoRouter(
         final skipResume = state.uri.queryParameters['skipResume'] == '1';
         // Directo (lista M3U): sin historial de "Continuar viendo".
         final isLive = state.uri.queryParameters['isLive'] == '1';
+        // Variantes del directo ya extraídas por el resolvedor (lacancha) y si
+        // su playlist permite retroceder (DVR).
+        final liveVariants = <QualityOption>[];
+        final variantsRaw = state.uri.queryParameters['variants'];
+        if (variantsRaw != null && variantsRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(variantsRaw);
+            if (decoded is List) {
+              for (final item in decoded) {
+                if (item is! Map) continue;
+                final String url = item['url']?.toString() ?? '';
+                final String label = item['label']?.toString() ?? '';
+                if (url.isEmpty || label.isEmpty) continue;
+                liveVariants.add(QualityOption(
+                  key: item['key']?.toString() ?? label,
+                  label: label,
+                  url: url,
+                  height: int.tryParse(item['height']?.toString() ?? ''),
+                  bandwidth: int.tryParse(item['bandwidth']?.toString() ?? ''),
+                ));
+              }
+            }
+          } catch (_) {}
+        }
+        final liveCanSeek = state.uri.queryParameters['seekable'] == '1';
         // Sesión de cast espejo: la TV reproduce para el emisor y no debe
         // escribir historial (ver PlayerScreen.isCastMirror).
         final isCastMirror = state.uri.queryParameters['cast'] == '1';
@@ -386,6 +411,8 @@ final GoRouter appRouter = GoRouter(
           video1080: video1080,
           skipResume: skipResume,
           isLive: isLive,
+          liveVariants: liveVariants,
+          liveCanSeek: liveCanSeek,
           kind: kind,
           year: year,
           initialHeaders: initialHeaders,

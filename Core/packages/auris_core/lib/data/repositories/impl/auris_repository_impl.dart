@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
+import '../../../core/services/sse_decoder.dart';
 import '../../../core/api/image_policy.dart';
 import '../../../core/utils/category_utils.dart';
 import '../../../core/utils/content_logic.dart';
@@ -1088,102 +1089,154 @@ class AurisRepositoryImpl implements AurisRepository {
     );
 
     final dio = Dio();
+    final CancelToken requestToken = cancelToken ?? CancelToken();
+    final bool ownsToken = cancelToken == null;
+
     Response<ResponseBody> response;
     try {
       response = await dio.get<ResponseBody>(
         uri.toString(),
         options: Options(
           responseType: ResponseType.stream,
-          headers: {'Accept': 'text/event-stream'},
+          headers: const {'Accept': 'text/event-stream'},
+          connectTimeout: const Duration(seconds: 20),
         ),
-        cancelToken: cancelToken,
+        cancelToken: requestToken,
       );
     } catch (e) {
-      // Fallback inmediato a extract normal si SSE no estuviera disponible
-      final fallback = await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
-      yield fallback;
+      debugPrint('[SSE] No se pudo abrir el stream ($e); fallback a /api/extract');
+      if (!requestToken.isCancelled) {
+        yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
+      }
       return;
     }
 
     final stream = response.data?.stream;
     if (stream == null) {
-      final fallback = await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
-      yield fallback;
+      debugPrint('[SSE] Respuesta sin stream; fallback a /api/extract');
+      yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
       return;
     }
 
     final List<VideoTrackOption> accumulatedTracks = [];
+    final Map<String, int> trackIndexByUrl = {};
     String? primaryUrl;
     Map<String, String> primaryHeaders = const {};
     List<QualityOption> primaryQualities = const [];
+    String? serverError;
+    bool finished = false;
 
-    debugPrint('[SSE-Repo] Conectado a SSE: ${uri.toString().substring(0, uri.toString().length.clamp(0, 120))}...');
-    String buffer = '';
-    await for (final Uint8List chunk in stream) {
-      if (cancelToken != null && cancelToken.isCancelled) {
-        debugPrint('[SSE-Repo] Cancelado por cancelToken');
-        break;
+    ExtractResult snapshot() => ExtractResult(
+          url: primaryUrl ?? '',
+          headers: primaryHeaders,
+          tracks: List.unmodifiable(accumulatedTracks),
+          qualities: primaryQualities,
+        );
+
+    bool registerTrack(Map<String, dynamic> json) {
+      final VideoTrackOption track = VideoTrackOption.fromJson(json);
+      if (track.url.isEmpty) return false;
+      final int? existing = trackIndexByUrl[track.url];
+      if (existing != null) {
+        final VideoTrackOption current = accumulatedTracks[existing];
+        // El mismo CDN puede repetirse con más calidades: guardamos la versión
+        // más completa en vez de duplicar la pista en la UI.
+        if (track.qualities.length > current.qualities.length) {
+          accumulatedTracks[existing] = track;
+          return true;
+        }
+        return false;
       }
-      debugPrint('[SSE-Repo] Chunk recibido: ${chunk.length} bytes');
-      buffer += utf8.decode(chunk);
-      final parts = buffer.split('\n\n');
-      buffer = parts.removeLast();
-
-      // DEBUG: Mostrar contenido raw del buffer para diagnosticar
-      debugPrint('[SSE-Repo] Buffer raw (${buffer.length} chars leftover): ${buffer.replaceAll('\n', '\\n').substring(0, buffer.length.clamp(0, 500))}');
-      debugPrint('[SSE-Repo] Parts encontrados: ${parts.length}');
-      for (int pi = 0; pi < parts.length; pi++) {
-        debugPrint('[SSE-Repo] Part[$pi]: ${parts[pi].replaceAll('\n', '\\n').substring(0, parts[pi].length.clamp(0, 300))}');
+      trackIndexByUrl[track.url] = accumulatedTracks.length;
+      accumulatedTracks.add(track);
+      if (primaryUrl == null) {
+        primaryUrl = track.url;
+        primaryHeaders = track.headers;
+        primaryQualities = track.qualities;
       }
+      return true;
+    }
 
-      for (final part in parts) {
-        if (part.trim().isEmpty) continue;
-        final lines = part.split('\n');
-        String? eventName;
-        String? dataStr;
-
-        for (final l in lines) {
-          if (l.startsWith('event: ')) {
-            eventName = l.substring(7).trim();
-          } else if (l.startsWith('data: ')) {
-            dataStr = l.substring(6).trim();
+    /// Un `stream_ready` puede traer una pista suelta, un `{tracks: [...]}` o
+    /// un `ExtractResult` completo. Se aceptan las tres formas.
+    bool registerPayload(String payload) {
+      if (payload.isEmpty) return false;
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(payload);
+      } catch (_) {
+        return false;
+      }
+      bool changed = false;
+      if (decoded is Map<String, dynamic>) {
+        final tracks = decoded['tracks'];
+        if (tracks is List) {
+          for (final t in tracks) {
+            if (t is Map<String, dynamic> && registerTrack(t)) changed = true;
           }
+        } else if (decoded['url'] is String) {
+          changed = registerTrack(decoded);
         }
+      } else if (decoded is List) {
+        for (final t in decoded) {
+          if (t is Map<String, dynamic> && registerTrack(t)) changed = true;
+        }
+      }
+      return changed;
+    }
 
-        if (eventName == 'stream_ready' && dataStr != null && dataStr.isNotEmpty) {
-          try {
-            final Map<String, dynamic> trackJson = jsonDecode(dataStr) as Map<String, dynamic>;
-            final track = VideoTrackOption.fromJson(trackJson);
+    debugPrint('[SSE] Conectado a SSE: ${uri.toString()}');
 
-            // Evitar duplicados por URL
-            final exists = accumulatedTracks.any((t) => t.url == track.url);
-            debugPrint('[SSE-Repo] stream_ready: exists=$exists accumulated=${accumulatedTracks.length} label=${track.label} url=${track.url.substring(0, track.url.length.clamp(0, 60))}...');
-            if (!exists) {
-              accumulatedTracks.add(track);
-              if (primaryUrl == null && track.url.isNotEmpty) {
-                primaryUrl = track.url;
-                primaryHeaders = track.headers;
-                primaryQualities = track.qualities;
-              }
+    try {
+      // Watchdog: si el scraper se cuelga sin emitir nada, cortamos y usamos
+      // el extract clásico en vez de dejar el watch en spinner para siempre.
+      final events = decodeSse(stream.cast<List<int>>()).timeout(
+        const Duration(seconds: 60),
+        onTimeout: (sink) => sink.close(),
+      );
 
-              yield ExtractResult(
-                url: primaryUrl ?? track.url,
-                headers: primaryHeaders.isNotEmpty ? primaryHeaders : track.headers,
-                tracks: List.unmodifiable(accumulatedTracks),
-                qualities: primaryQualities.isNotEmpty ? primaryQualities : track.qualities,
-              );
+      await for (final SseEvent event in events) {
+        if (requestToken.isCancelled) break;
+        switch (event.type) {
+          case 'stream_ready':
+          case 'track':
+          case 'message':
+            if (registerPayload(event.data)) {
+              debugPrint('[SSE] Pista nueva: ${accumulatedTracks.length} (${accumulatedTracks.last.label})');
+              yield snapshot();
             }
-          } catch (_) {}
+            break;
+          case 'error':
+            serverError = event.data;
+            debugPrint('[SSE] El servidor reportó error: ${event.data}');
+            break;
+          case 'done':
+            finished = true;
+            if (event.data.isNotEmpty) {
+              try {
+                final dynamic done = jsonDecode(event.data);
+                if (done is Map<String, dynamic> && done['error'] != null) {
+                  serverError = done['error'].toString();
+                }
+              } catch (_) {}
+            }
+            break;
+          default:
+            break;
         }
+      }
+    } catch (e) {
+      debugPrint('[SSE] Lectura interrumpida: $e');
+    } finally {
+      if (ownsToken && !requestToken.isCancelled) {
+        requestToken.cancel('SSE finalizado');
       }
     }
 
-    // Si terminó el stream pero nunca llegó ningún stream_ready (ej. error del scraper),
-    // intentamos extract estándar
-    debugPrint('[SSE-Repo] Stream terminado. tracks acumulados=${accumulatedTracks.length}');
     if (accumulatedTracks.isEmpty) {
-      final fallback = await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
-      yield fallback;
+      if (requestToken.isCancelled) return;
+      debugPrint('[SSE] Sin pistas (error=${serverError ?? 'ninguno'}, done=$finished); fallback a /api/extract');
+      yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
     }
   }
 

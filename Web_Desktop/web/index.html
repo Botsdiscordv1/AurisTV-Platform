@@ -87,6 +87,25 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <!-- Motor de reproducción WEB: Shaka Player (HLS/DASH adaptativos sobre
+       MSE/EME del navegador) + puente con Flutter. Se cargan antes de que
+       arranque la app para que el primer play no espere a la librería. -->
+  <script src="shaka/shaka-player.compiled.js"></script>
+  <!-- Respaldo HLS: algunos streams (fMP4 AV1 tras el proxy) no se pueden
+       montar con Shaka y sí con hls.js. -->
+  <script src="hls/hls.min.js"></script>
+  <!-- El puente se pide con un sello de tiempo para que el navegador no
+       reutilice una copia vieja tras editarlo: no hay que tocar el ?v=N a mano. -->
+  <script>
+    (function () {
+      var script = document.createElement('script');
+      script.src = 'auris_shaka.js?v=' + Date.now().toString(36);
+      document.currentScript.parentNode.insertBefore(
+        script,
+        document.currentScript.nextSibling
+      );
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

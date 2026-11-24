@@ -53,6 +53,9 @@ String episodesFingerprint(List<EpisodeInfo> eps) {
 }
 
 class ActivePlayerState {
+  /// Motor de reproducción activo (Shaka en Web, media_kit en el resto).
+  final AurisPlayer? engine;
+  /// Motor media_kit, solo para las superficies nativas (`Video`, TextureView).
   final Player? player;
   final VideoController? controller;
   final MediaItem? currentItem;
@@ -74,6 +77,7 @@ class ActivePlayerState {
   final GlobalKey videoKey;
 
   ActivePlayerState({
+    this.engine,
     this.player,
     this.controller,
     this.currentItem,
@@ -94,6 +98,7 @@ class ActivePlayerState {
   static const keepField = Object();
 
   ActivePlayerState copyWith({
+    AurisPlayer? engine,
     Player? player,
     VideoController? controller,
     MediaItem? currentItem,
@@ -109,6 +114,7 @@ class ActivePlayerState {
     int? selectedTrackIndex,
   }) {
     return ActivePlayerState(
+      engine: engine ?? this.engine,
       player: player ?? this.player,
       controller: controller ?? this.controller,
       currentItem: currentItem ?? this.currentItem,
@@ -143,7 +149,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
   ActivePlayerNotifier(this.ref) : super(ActivePlayerState());
 
   void initPlayerIfNeeded() {
-    if (state.player != null) return;
+    if (state.engine != null) return;
 
     // Knob de server (GET /api/client-config); si aún no cargó, el default
     // es exactamente el bufferSize anterior hardcodeado (32 MiB).
@@ -153,40 +159,48 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       category: state.currentItem?.type.name,
     );
     final pcfg = playbackConfigSync(ref, pcfgParam);
-    final player = Player(
-      configuration: PlayerConfiguration(
-        bufferSize: pcfg.bufferSizeBytes,
-      ),
-    );
+    // Motor por plataforma: en Web el entrypoint registra Shaka Player
+    // (adaptativo HLS/DASH nativo del navegador); en el resto, media_kit/mpv.
+    // El motor media_kit solo se crea cuando la factoría lo devuelve, para no
+    // levantar un segundo decodificador oculto en Web.
+    final AurisPlayer engine = AurisPlayerFactory.create();
+    final Player? player =
+        engine is MediaKitPlayer ? engine.player : null;
     
     // Senior Tuning: Optimizamos el motor para salida de video GPU por textura en Android
     // y aplicamos configuración avanzada de demuxer/buffer para absorber jitter de red.
     try {
       if (!kIsWeb) {
-        final platform = player.platform as dynamic;
-        platform.setProperty('vo', 'gpu');
-        platform.setProperty('hwdec', 'auto-safe');
-        platform.setProperty('ao', 'opensles,audiotrack');
-        platform.setProperty('network-timeout', pcfg.networkTimeoutSecs.toString());
-        platform.setProperty('demuxer-readahead-secs', pcfg.demuxerReadaheadSecs.toString());
-        platform.setProperty('demuxer-max-bytes', pcfg.demuxerMaxBytes);
-        platform.setProperty('demuxer-max-back-bytes', pcfg.demuxerMaxBackBytes);
-        platform.setProperty('stream-buffer-size', pcfg.streamBufferSizeFor(false));
+        final platform = player?.platform as dynamic;
+        platform?.setProperty('vo', 'gpu');
+        platform?.setProperty('hwdec', 'auto-safe');
+        platform?.setProperty('ao', 'opensles,audiotrack');
+        platform?.setProperty('network-timeout', pcfg.networkTimeoutSecs.toString());
+        platform?.setProperty('demuxer-readahead-secs', pcfg.demuxerReadaheadSecs.toString());
+        platform?.setProperty('demuxer-max-bytes', pcfg.demuxerMaxBytes);
+        platform?.setProperty('demuxer-max-back-bytes', pcfg.demuxerMaxBackBytes);
+        platform?.setProperty('stream-buffer-size', pcfg.streamBufferSizeFor(false));
       }
     } catch (_) {}
 
     // Móvil puede usar SurfaceView nativo; TV/Web conservan la textura de
     // media_kit. La decisión la toma el entrypoint de cada plataforma.
-    final controller = VideoController(
-      player,
-      configuration: const VideoControllerConfiguration(
-        androidAttachSurfaceAfterVideoParameters: false,
-      ),
-    );
+    final VideoController? controller = player == null
+        ? null
+        : VideoController(
+            player,
+            configuration: const VideoControllerConfiguration(
+              androidAttachSurfaceAfterVideoParameters: false,
+            ),
+          );
     
     // Senior Strategy: Actualizamos el estado síncronamente para evitar que llamadas rápidas
     // sucesivas a initPlayerIfNeeded creen múltiples instancias de hardware (Audio Doble).
-    state = state.copyWith(player: player, controller: controller);
+    state = state.copyWith(
+      engine: engine,
+      player: player,
+      controller: controller,
+    );
     _setupHistorySync();
   }
 
@@ -245,7 +259,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
 
   void _setupHistorySync() {
     _posSubscription?.cancel();
-    _posSubscription = state.player?.stream.position.listen((pos) {
+    _posSubscription = state.engine?.streams.position.listen((pos) {
       final item = state.currentItem;
       if (item != null && state.uiState != PlayerUIState.none) {
         // [PlaybackHistory] Excluir OP/ED, directos y tráilers del historial
@@ -255,7 +269,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
             state.source == 'live' || state.source == 'sport' || state.source == 'ppv';
         if (isOpEd || isLiveSource || state.episode == 'Trailer') return;
 
-        final duration = state.player?.state.duration.inMilliseconds ?? 0;
+        final duration = state.engine?.state.duration.inMilliseconds ?? 0;
         if (duration > 0) {
           // Banner del episodio en curso (o backdrop si aún no llegó la lista)
           final String? effectiveBanner = resolveEpisodeBanner();
@@ -367,8 +381,8 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
 
       try {
         _currentSessionId = DateTime.now().millisecondsSinceEpoch.toString();
-        await state.player?.open(Media(effectiveUrl, httpHeaders: headers ?? const {}));
-        await state.player?.play();
+        await state.engine?.openUrl(effectiveUrl, headers: headers ?? const {});
+        await state.engine?.play();
 
         final auth = ref.read(authProvider);
         ref.read(userEventTrackerProvider).record(
@@ -392,7 +406,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
     // Tras un stop() el player queda parado pero con la URL vieja registrada:
     // sin este guard, reentrar al mismo episodio no llamaba a open() y la
     // pantalla se quedaba en el spinner (no llegaba ni position ni playing).
-    final Player? engine = state.player;
+    final AurisPlayer? engine = state.engine;
     final bool engineAlive = engine != null &&
         (engine.state.playing || engine.state.position.inMilliseconds > 0);
 
@@ -487,7 +501,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
         } catch (_) {}
       }
 
-      await state.player?.open(Media(freshUrl, httpHeaders: headers ?? const {}));
+      await state.engine?.openUrl(freshUrl, headers: headers ?? const {});
 
       // [Intelligence] Reportar el inicio real de reproducción
       final auth = ref.read(authProvider);
@@ -506,8 +520,8 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
     
     // Senior Continuity Shield: Capturamos el estado de reproducción antes del cambio de modo
     // No pausamos nunca el motor al cambiar de full <-> mini, solo transferimos el GlobalKey
-    final bool wasPlaying = state.player?.state.playing ?? false;
-    final playerRef = state.player;
+    final bool wasPlaying = state.engine?.state.playing ?? false;
+    final AurisPlayer? playerRef = state.engine;
 
     try {
       state = state.copyWith(uiState: uiState);
@@ -520,7 +534,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       Future.microtask(() async {
         await Future.delayed(const Duration(milliseconds: 80));
         try {
-          if (playerRef.state.playing == false && state.player == playerRef) {
+          if (playerRef.state.playing == false && state.engine == playerRef) {
             await playerRef.play();
           }
         } catch (_) {}
@@ -577,8 +591,8 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
   void stop() {
     // Guarda progreso final del mini/full antes de flush (force=true evita throttle 10s)
     try {
-      final pos = state.player?.state.position.inMilliseconds ?? 0;
-      final dur = state.player?.state.duration.inMilliseconds ?? 0;
+      final pos = state.engine?.state.position.inMilliseconds ?? 0;
+      final dur = state.engine?.state.duration.inMilliseconds ?? 0;
       final item = state.currentItem;
       final bool isLiveSource =
           state.source == 'live' || state.source == 'sport' || state.source == 'ppv';
@@ -624,7 +638,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
     try {
       ref.read(playbackHistoryStateProvider.notifier).flush();
     } catch (_) {}
-    state.player?.stop();
+    state.engine?.stop();
     _posSubscription?.cancel();
     _posSubscription = null;
     try {
@@ -637,6 +651,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       // Se reconstruye el estado limpio conservando solo el motor (aquí no se
       // dispose) y su GlobalKey (lo usan mini/full).
       state = ActivePlayerState(
+        engine: state.engine,
         player: state.player,
         controller: state.controller,
         videoKey: state.videoKey,
@@ -758,8 +773,8 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
         headers = extract.headers;
       }
       if (streamUrl != null && streamUrl.isNotEmpty) {
-        await state.player?.open(Media(streamUrl, httpHeaders: headers));
-        await state.player?.play();
+        await state.engine?.openUrl(streamUrl, headers: headers);
+        await state.engine?.play();
       }
     } catch (e) {
       debugPrint('[player_session] switchEpisode fail: $e');
@@ -767,16 +782,16 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
   }
 
   Future<void> seekTo(double progress) async {
-    final dur = state.player?.state.duration.inMilliseconds ?? 0;
+    final dur = state.engine?.state.duration.inMilliseconds ?? 0;
     if (dur <= 0) return;
     final seekMs = (progress.clamp(0.0, 1.0) * dur).toInt();
-    await state.player?.seek(Duration(milliseconds: seekMs));
+    await state.engine?.seek(Duration(milliseconds: seekMs));
   }
 
   Future<void> disposePlayer() async {
     stop();
     try {
-      await state.player?.dispose();
+      await state.engine?.dispose();
     } catch (_) {}
     state = ActivePlayerState();
   }
@@ -784,7 +799,7 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
   @override
   void dispose() {
     _posSubscription?.cancel();
-    state.player?.dispose();
+    state.engine?.dispose();
     super.dispose();
   }
 }

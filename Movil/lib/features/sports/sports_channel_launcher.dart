@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:auris_core/auris_core.dart';
 
@@ -17,14 +16,17 @@ const String _kBrowserUa =
 ///   lo abre en el watch embebido (`isLive`, headers con el Referer del embed).
 /// - Evento con stream directo (backend 3003, `url` ya jugable): lo abre
 ///   directo en el watch.
-/// - Si el embed no se puede resolver, se abre en el navegador: el embed del
-///   watch solo reproduce streams (`<video>`/HLS), no páginas HTML.
+/// - Si el embed no se puede resolver, se abre **dentro de la app** en
+///   `LiveEmbedScreen` (WebView con el HTML del embed), en vez de mandar al
+///   navegador externo: el embed del watch solo reproduce streams
+///   (`<video>`/HLS), no páginas HTML.
 void launchSportsChannel(BuildContext context, ContentSports event, Map<String, dynamic> channel) {
   final embedUrl = channel['embed_url']?.toString().trim() ?? '';
   final directUrl = channel['url']?.toString().trim() ?? '';
+  final referer = channel['referer']?.toString().trim() ?? '';
 
   if (embedUrl.isNotEmpty) {
-    _playResolved(context, event, embedUrl);
+    _playResolved(context, event, embedUrl, referer: referer);
     return;
   }
   if (directUrl.isNotEmpty) {
@@ -34,28 +36,37 @@ void launchSportsChannel(BuildContext context, ContentSports event, Map<String, 
   debugPrint('[sportsLauncher] canal sin URL reproducible: ${channel['name']}');
 }
 
-Future<void> _playResolved(BuildContext context, ContentSports event, String embedUrl) async {
+Future<void> _playResolved(
+  BuildContext context,
+  ContentSports event,
+  String embedUrl, {
+  String referer = '',
+}) async {
   final resolved = await resolveLacanchaStream(context, embedUrl);
+  if (!context.mounted) return;
   if (resolved != null) {
     _openWatch(
       context,
       event,
       url: resolved.m3u8,
       headers: {'Referer': resolved.referer, 'User-Agent': _kBrowserUa},
+      variants: resolved.variants,
+      canSeek: resolved.canSeek,
     );
     return;
   }
-  // Sin m3u8 no hay stream para el embed: el HTML se abre fuera de la app.
-  final uri = Uri.tryParse(embedUrl);
-  if (uri == null) {
-    debugPrint('[sportsLauncher] embed inválido: $embedUrl');
-    return;
-  }
-  debugPrint('[sportsLauncher] resolución fallida, abriendo embed externo: $embedUrl');
-  launchUrl(uri, mode: LaunchMode.externalApplication).catchError((e) {
-    debugPrint('[sportsLauncher] no se pudo abrir $embedUrl: $e');
-    return false;
-  });
+  if (!context.mounted) return;
+  // Sin m3u8 el HTML del embed se reproduce igualmente dentro de la app.
+  debugPrint('[sportsLauncher] sin m3u8, abriendo embed in-app: $embedUrl');
+  final uri = Uri(
+    path: '/live-embed',
+    queryParameters: {
+      'url': embedUrl,
+      if (event.title.isNotEmpty) 'title': event.title,
+      if (referer.isNotEmpty) 'referer': referer,
+    },
+  );
+  context.push(uri.toString());
 }
 
 void _openWatch(
@@ -63,6 +74,8 @@ void _openWatch(
   ContentSports event, {
   required String url,
   required Map<String, String>? headers,
+  List<LacanchaVariant> variants = const <LacanchaVariant>[],
+  bool canSeek = false,
 }) {
   final contentId = M3uParser.stableId(url);
   final uri = Uri(
@@ -78,6 +91,21 @@ void _openWatch(
       if (event.posterUrl.isNotEmpty) 'posterUrl': event.posterUrl,
       if (event.bannerUrl.isNotEmpty) 'bannerUrl': event.bannerUrl,
       if (headers != null) 'headers': jsonEncode(headers),
+      // Variantes del manifiesto maestro ya extraídas por el resolvedor: el
+      // menú de calidad del watch las usa tal cual (sin volver a descargarlas).
+      if (variants.isNotEmpty)
+        'variants': jsonEncode([
+          for (final v in variants)
+            {
+              'key': v.label,
+              'label': v.label,
+              'url': v.uri,
+              'height': v.height,
+              'bandwidth': v.bandwidth,
+            },
+        ]),
+      // Solo si la playlist guarda segmentos detrás del directo.
+      'seekable': canSeek ? '1' : '0',
     },
   );
   context.push(uri.toString());

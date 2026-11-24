@@ -584,6 +584,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
       if (prev != next && prev != null && _scrollController.hasClients) {
         _scrollController.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
       }
+      // Live: catálogo de lacancha con TTL; al entrar en la pestaña se refresca
+      // solo si caducó (antes quedaba congelado toda la sesión).
+      if (next == 'live') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ref.read(liveCatalogProvider.notifier).ensureFresh();
+        });
+      }
     });
     final horizontalPadding = TVResponsiveUtils.horizontalPadding(context);
 
@@ -747,6 +754,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
                             : MediaQuery.of(context).size.height * 0.65),
                   ),
                 ),
+
+                // Live: aviso si el catálogo llega vacío (red, DNS del ISP o
+                // cambio de HTML en lacancha).
+                if (currentCategory == 'live')
+                  const SliverToBoxAdapter(
+                    child: LiveCatalogNotice(compact: true),
+                  ),
 
               // 2. Contenido dinámico
               layoutAsync.when(

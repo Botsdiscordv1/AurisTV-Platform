@@ -10,6 +10,7 @@ import '../../features/content/presentation/content_screen.dart';
 import '../../features/explore/presentation/explore_screen.dart';
 import '../../features/library/presentation/library_screen.dart';
 import '../../features/schedule/presentation/schedule_screen.dart';
+import '../../features/sports/live_embed_screen.dart';
 import '../../features/search/presentation/search_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/settings/presentation/playlists_screen.dart';
@@ -485,6 +486,20 @@ final GoRouter appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       path: '/series/:token',
       builder: _buildContentScreen,
+    ),
+
+    // Embed de un evento Live (lacancha) dentro de la app, en vez de abrir
+    // una pestaña nueva del navegador.
+    GoRoute(
+      parentNavigatorKey: rootNavigatorKey,
+      path: '/live-embed',
+      builder: (context, state) {
+        final params = state.uri.queryParameters;
+        return LiveEmbedScreen(
+          embedUrl: params['url'] ?? '',
+          title: params['title'],
+        );
+      },
     ),
 
     // Películas (movie, movie_anime, movie_kdrama: /movie/:token/:slug)

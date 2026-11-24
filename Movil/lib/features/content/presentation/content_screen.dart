@@ -1765,6 +1765,42 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
     );
   }
 
+  /// Abre el tráiler en `/watch`, donde se reproduce con el iframe de YouTube:
+  /// no se extrae el stream, así no dependemos de los clientes de InnerTube
+  /// (poToken/SABR) ni del resolver.
+  void _openYoutubeTrailer(BuildContext context, {String? poster, String? banner}) {
+    final String? key = _lastTrailerKey;
+    if (key == null || key.isEmpty) return;
+    final String? videoId = YoutubeResolver.extractVideoId(key);
+    if (videoId == null || videoId.isEmpty) {
+      debugPrint('[Content] Tráiler de YouTube inválido: $key');
+      return;
+    }
+    final String trailerUrl = 'https://www.youtube.com/watch?v=$videoId';
+    final String posterParam = '&title=${Uri.encodeComponent(widget.title)}&posterUrl=${Uri.encodeComponent(poster ?? '')}&bannerUrl=${Uri.encodeComponent(banner ?? '')}';
+    context.push('/watch/${Uri.encodeComponent(widget.title)}?source=YouTube&url=${Uri.encodeComponent(trailerUrl)}&episode=Trailer&serverName=YouTube&totalEpisodes=1$posterParam');
+  }
+
+  /// Acción circular de tráiler para el detalle vertical (ahí no se pinta
+  /// `secondaryActions`, así que sin esto no habría ninguna entrada).
+  Widget _buildTrailerCircleButton(BuildContext context, {String? poster, String? banner}) {
+    return Container(
+      width: 54,
+      height: 54,
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white24, width: 1.0),
+      ),
+      child: IconButton(
+        tooltip: 'Ver tráiler',
+        icon: AurisIcon(AurisIcons.trailer, color: Colors.white, size: 24),
+        onPressed: () =>
+            _openYoutubeTrailer(context, poster: poster, banner: banner),
+      ),
+    );
+  }
+
   Widget _buildShareButton(BuildContext context) {
     return Container(
       width: 54,
@@ -1904,23 +1940,8 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
           icon: AurisIcons.trailer,
           label: 'Ver tráiler',
           isLoading: _isTrailerLoading,
-          onPressed: () async {
-            if (_lastTrailerKey == null || _lastTrailerKey!.isEmpty) return;
-            // El embed reproduce `<video>`/HLS: se resuelve el stream directo
-            // de YouTube en vez de abrir su iframe.
-            final videoId =
-                YoutubeResolver.extractVideoId(_lastTrailerKey!);
-            final directUrl = videoId == null
-                ? null
-                : await YoutubeResolver.getDirectStreamUrl(videoId);
-            if (!context.mounted) return;
-            if (directUrl == null || directUrl.isEmpty) {
-              debugPrint('[Content] No se pudo resolver el tráiler $_lastTrailerKey');
-              return;
-            }
-            final posterParam = '&title=${Uri.encodeComponent(widget.title)}&posterUrl=${Uri.encodeComponent(poster ?? '')}&bannerUrl=${Uri.encodeComponent(banner ?? '')}';
-            context.push('/watch/${Uri.encodeComponent(widget.title)}?source=YouTube&url=${Uri.encodeComponent(directUrl)}&episode=Trailer&serverName=YouTube&totalEpisodes=1$posterParam');
-          },
+          onPressed: () =>
+              _openYoutubeTrailer(context, poster: poster, banner: banner),
           isMobile: isMobile,
         ),
         const SizedBox(width: 8),
@@ -2286,6 +2307,14 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
                     ),
                     const SizedBox(width: 10),
                     _buildWatchlistButton(context, detailData, currentSource, heroBanner),
+                    if (_lastTrailerKey != null) ...[
+                      const SizedBox(width: 10),
+                      _buildTrailerCircleButton(
+                        context,
+                        poster: currentSource?.thumbnail,
+                        banner: heroBanner,
+                      ),
+                    ],
                   ],
                 )
               : _buildMainActionButton(

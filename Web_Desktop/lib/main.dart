@@ -13,6 +13,7 @@ import 'core/theme/app_theme.dart';
 import 'shared/widgets/min_width_wrapper.dart';
 import 'features/windows/presentation/windows_web_wrapper.dart';
 import 'core/utils/url_utils.dart';
+import 'core/player/shaka_player.dart';
 import 'features/sports/sports_channel_launcher.dart';
 import 'features/remote_control/presentation/providers/remote_control_provider.dart';
 import 'features/remote_control/data/models/remote_device.dart';
@@ -64,8 +65,15 @@ Future<void> main() async {
     publishableKey: ApiEndpoints.supabaseAnonKey,
   );
 
-  // Inicializa el motor de video (media_kit) — necesario antes de correr la app
-  MediaKit.ensureInitialized();
+  // Motor de reproducción por plataforma:
+  //  * Web → Shaka Player (MSE/EME del navegador), registrado en la factoría
+  //    de `auris_core` junto con su superficie `<video>`.
+  //  * Escritorio nativo (Windows) → media_kit/mpv.
+  if (kIsWeb) {
+    installShakaEngine();
+  } else {
+    MediaKit.ensureInitialized();
+  }
 
   runApp(
     ProviderScope(

@@ -57,6 +57,14 @@ class PlayerScreen extends ConsumerStatefulWidget {
   /// ("Continuar viendo") ni propone reanudar.
   final bool isLive;
 
+  /// Variantes HLS del directo ya extraídas por el resolvedor (lacancha):
+  /// el menú de calidad de Live las usa tal cual, sin re-descargar el maestro.
+  final List<QualityOption> liveVariants;
+
+  /// El directo guarda segmentos detrás del borde en vivo (DVR): solo
+  /// entonces se muestra el timeline y se permite retroceder.
+  final bool liveCanSeek;
+
   /// Cabeceras HTTP (Referer/UA) del stream resuelto, recibidas por el canal
   /// de cast (open_media con `direct=1`). Al tenerlas, el player abre el stream
   /// DIRECTO con estas headers (sin re-extraer, latencia 0 y fuente id�ntica).
@@ -91,6 +99,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
     this.video1080,
     this.skipResume = false,
     this.isLive = false,
+    this.liveVariants = const [],
+    this.liveCanSeek = false,
     this.initialHeaders,
     this.isCastMirror = false,
   });
@@ -152,6 +162,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   late final FocusNode _prevEpisodePillFocusNode = FocusNode(debugLabel: "pill_prev_episode");
   late final FocusNode _nextEpisodePillFocusNode = FocusNode(debugLabel: "pill_next_episode");
   late final FocusNode _opedPillFocusNode = FocusNode(debugLabel: "pill_oped");
+  late final FocusNode _livePillFocusNode = FocusNode(debugLabel: "pill_live");
   late final FocusNode _languagePillFocusNode = FocusNode(debugLabel: "pill_language");
   late final FocusNode _sidePanelCloseNode = FocusNode(debugLabel: "sidepanel_close");
   // Nodos de entrada de los paneles de Configuraci�n: al abrir un submen�
@@ -344,6 +355,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   /// En este modo no hay episodios, servidores ni idiomas que cambiar, as�
   /// que la UI oculta el overlay "Siguiente episodio", las pills prev/next y
   /// las pills de servidor e idioma.
+  /// El directo conserva segmentos detrás del borde en vivo (DVR).
+  bool get _liveSeekable => _isLiveStream && widget.liveCanSeek;
+
+  /// Salta al último segmento del directo (borde en vivo).
+  void _goToLiveEdge() {
+    final Duration duration = _player?.state.duration ?? Duration.zero;
+    if (duration <= const Duration(seconds: 3)) return;
+    _player?.seek(duration - const Duration(seconds: 1));
+    _startHideTimer();
+  }
+
   bool get _isLiveStream =>
       widget.isLive ||
       (widget.source.isEmpty &&
@@ -839,6 +861,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     
     // Senior Restore: Identificaci�n precisa de dispositivo nativo vs t�ctil.
+    if (_isLiveStream && widget.liveVariants.isNotEmpty) {
+      _qualityOptions = widget.liveVariants;
+    }
     _isMobileDevice = ResponsiveUtils.isNative;
 
     // Senior Fix: Capturar el notifier en initState para poder usarlo en dispose de forma segura
@@ -1505,19 +1530,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         ? 'Autom�tico'
         : '${_selectedQuality.toUpperCase()}p';
     final bool showQuality = _hasQualityOptions;
+    // En directo no se ofrece cambiar la velocidad de reproducción.
+    final bool showSpeed = !_isLiveStream;
     // Al volver de un submen� el foco debe caer en la fila que lo abri�
     // (_configFocusTarget). Si no hay destino v�lido (o Calidad est� oculta),
     // cae en el primer item visible.
     final PlayerOverlay? target = _configFocusTarget;
     final bool targetValid =
         (target == PlayerOverlay.quality && showQuality) ||
-            target == PlayerOverlay.speed ||
+            (target == PlayerOverlay.speed && showSpeed) ||
             target == PlayerOverlay.volume ||
             target == PlayerOverlay.aspect;
     final bool focusQuality =
         targetValid ? target == PlayerOverlay.quality : showQuality;
-    final bool focusSpeed =
-        targetValid ? target == PlayerOverlay.speed : !showQuality;
+    final bool focusSpeed = showSpeed &&
+        (targetValid ? target == PlayerOverlay.speed : !showQuality);
     final children = <Widget>[
       if (showQuality)
         AurisOptionCard(
@@ -1528,9 +1555,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
           focusNode: focusQuality ? _configEntryNode : null,
           onTap: () => _openConfigSubPanel(PlayerOverlay.quality),
         ),
-      AurisOptionCard(
-        title: 'Velocidad',
-        subtitle: _formatSpeed(_playbackSpeed),
+      if (showSpeed)
+        AurisOptionCard(
+          title: 'Velocidad',
+          subtitle: _formatSpeed(_playbackSpeed),
         icon: AurisIcons.speedometer,
         autofocus: focusSpeed,
         focusNode: focusSpeed ? _configEntryNode : null,
@@ -3707,16 +3735,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
-      ..setNavigationDelegate(NavigationDelegate(onNavigationRequest: (request) {
-            final requestUrl = request.url;
-            if (requestUrl.startsWith('about:') || requestUrl.startsWith('data:')) return NavigationDecision.navigate;
-            try {
-              final host = Uri.parse(requestUrl).host.toLowerCase();
-              final allowed = allowedHost.toLowerCase();
-              if (host == allowed || host.endsWith('.$allowed') || allowed.endsWith('.$host')) return NavigationDecision.navigate;
-            } catch (_) {}
-            return NavigationDecision.prevent;
-      }))
+      ..setNavigationDelegate(NavigationDelegate(
+            onNavigationRequest: (request) {
+              final requestUrl = request.url;
+              if (requestUrl.startsWith('about:') || requestUrl.startsWith('data:') || requestUrl.startsWith('blob:')) return NavigationDecision.navigate;
+              // Los subframes (player/CDN) se dejan pasar: bloquearlos puede
+              // romper la reproducción. El anuncio se lleva al frame principal.
+              if (request.isMainFrame == false) return NavigationDecision.navigate;
+              try {
+                final host = Uri.parse(requestUrl).host.toLowerCase();
+                final allowed = allowedHost.toLowerCase();
+                if (host == allowed || host.endsWith('.$allowed') || allowed.endsWith('.$host')) return NavigationDecision.navigate;
+              } catch (_) {}
+              debugPrint('[player] embed: navegación bloqueada (anuncio): $requestUrl');
+              return NavigationDecision.prevent;
+            },
+      ))
       ..loadRequest(Uri.parse(url), headers: headers);
 
     if (!mounted) return;
@@ -3811,6 +3845,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     _prevEpisodePillFocusNode.dispose();
     _nextEpisodePillFocusNode.dispose();
     _opedPillFocusNode.dispose();
+    _livePillFocusNode.dispose();
     _languagePillFocusNode.dispose();
     _sidePanelCloseNode.dispose();
     _configEntryNode.dispose();
@@ -4690,7 +4725,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
 
   Widget _buildEmbedStack(List<VideoTrackOption> playableTracks) {
     return Stack(fit: StackFit.expand, children: [
-        if (_webViewController != null) WebViewWidget(controller: _webViewController!)
+        // ExcludeFocus: el WebView del embed no entra en el árbol de foco, así
+        // el D-pad del mando sigue moviéndose por los controles de Flutter.
+        if (_webViewController != null)
+          ExcludeFocus(child: WebViewWidget(controller: _webViewController!))
         else Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.open_in_browser, color: Colors.white70, size: 64),
                 const SizedBox(height: 16),
@@ -5155,7 +5193,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
       bottom: 70,
       left: 0,
       right: 0,
-      child: Center(child: _buildMobileTimeline()),
+      child: Center(
+        child: _liveSeekable || !_isLiveStream
+            ? _buildMobileTimeline()
+            : _buildLiveBadge(),
+      ),
     );
   }
 
@@ -5167,6 +5209,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // En vivo/directo M3U no hay servidor ni idioma que cambiar: sin esas
     // pills (ni episodios/prev/next, que ya se ocultan por _isMovie/nav).
     final pills = <Widget>[
+      if (_liveSeekable)
+        _buildPillButton(
+          label: 'EN VIVO',
+          icon: AurisIcons.fastForward,
+          isSelected: false,
+          onTap: _goToLiveEdge,
+          focusNode: _livePillFocusNode,
+        ),
       if (!_isLiveStream)
         _buildPillButton(
           label: _currentSource.isNotEmpty ? simplifySourceName(_currentSource) : 'Servidor',
@@ -5777,6 +5827,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
   /// La navegaci�n izq/der es expl�cita porque el scoring geom�trico del
   /// traversal salta al timeline ancho en vez de a la pill vecina.
   List<FocusNode> get _pillTraversalOrder {
+    if (_liveSeekable) return <FocusNode>[_livePillFocusNode];
     final order = <FocusNode>[_serverPillFocusNode];
     if (!_isMovie) {
       order.add(_episodesPillFocusNode);
@@ -5903,6 +5954,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// Directo sin DVR: en lugar del timeline se muestra solo la insignia.
+  Widget _buildLiveBadge() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(
+              color: Color(0xFFE53935),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Text(
+            'EN VIVO',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+            ),
+          ),
+        ],
       ),
     );
   }

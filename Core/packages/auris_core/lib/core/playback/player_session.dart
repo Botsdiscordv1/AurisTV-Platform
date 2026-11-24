@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:media_kit/media_kit.dart';
 import '../../auris_core.dart';
 
 /// Senior Playback Orchestrator — única fuente de verdad para reproducción.
@@ -16,6 +14,7 @@ import '../../auris_core.dart';
 /// a futuro `active_player_provider.dart` quedará como re-export de este archivo.
 class PlayerSessionState extends ActivePlayerState {
   PlayerSessionState({
+    super.engine,
     super.player,
     super.controller,
     super.currentItem,
@@ -32,6 +31,7 @@ class PlayerSessionState extends ActivePlayerState {
   });
 
   factory PlayerSessionState.fromActive(ActivePlayerState s) => PlayerSessionState(
+        engine: s.engine,
         player: s.player,
         controller: s.controller,
         currentItem: s.currentItem,
@@ -104,8 +104,8 @@ class PlayerSessionNotifier extends ActivePlayerNotifier {
         headers = extract.headers;
       }
       if (streamUrl != null && streamUrl.isNotEmpty) {
-        await state.player?.open(Media(streamUrl, httpHeaders: headers));
-        await state.player?.play();
+        await state.engine?.openUrl(streamUrl, headers: headers);
+        await state.engine?.play();
       }
     } catch (e) {
       debugPrint('[player_session] switchEpisode fail: $e');
@@ -114,9 +114,9 @@ class PlayerSessionNotifier extends ActivePlayerNotifier {
 
   /// Seek interactivo compartido (mini progress bar y full)
   Future<void> seekTo(double progress) async {
-    final dur = state.player?.state.duration.inMilliseconds ?? 0;
+    final dur = state.engine?.state.duration.inMilliseconds ?? 0;
     if (dur <= 0) return;
     final seekMs = (progress.clamp(0.0, 1.0) * dur).toInt();
-    await state.player?.seek(Duration(milliseconds: seekMs));
+    await state.engine?.seek(Duration(milliseconds: seekMs));
   }
 }

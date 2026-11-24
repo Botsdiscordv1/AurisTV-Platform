@@ -301,6 +301,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       onAudioBoost: WebUtils.applyAudioBoost,
       isFullscreen: _isFullscreen,
       isLive: widget.isLive,
+      onTrackSelected: _handleTrackSelected,
     );
 
     return Stack(
@@ -349,13 +350,13 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// Aplica un cambio de disposición (normal / teatro / pantalla completa)
   /// conservando la reproducción.
   ///
-  /// Cambiar de modo reconstruye el árbol y, en web, el `<video>` de media_kit
-  /// se vuelve a insertar en el DOM. El navegador pausa un elemento multimedia
-  /// cuando sale del documento, así que el cambio deja el vídeo en pausa y hay
-  /// que reanudarlo a mano. Si venía reproduciendo se reanuda tras el frame,
-  /// una vez reenganchado el platform view.
+  /// Cambiar de modo reconstruye el árbol y el `<video>` del motor (Shaka en
+  /// Web) se vuelve a insertar en el DOM. El navegador pausa un elemento
+  /// multimedia cuando sale del documento, así que el cambio puede dejar el
+  /// vídeo en pausa y hay que reanudarlo a mano. Si venía reproduciendo se
+  /// reanuda tras el frame, una vez reenganchado el platform view.
   void _setViewMode(VoidCallback apply) {
-    final wasPlaying = ref.read(activePlayerProvider).player?.state.playing ?? false;
+    final wasPlaying = ref.read(activePlayerProvider).engine?.state.playing ?? false;
     apply();
     if (!wasPlaying) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -370,7 +371,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       for (final delay in attempts) {
         await Future<void>.delayed(delay);
         if (!mounted) return;
-        final player = ref.read(activePlayerProvider).player;
+        final player = ref.read(activePlayerProvider).engine;
         if (player == null || player.state.playing) return;
         try {
           await player.play();
@@ -452,6 +453,21 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   }
 
   /// Cambio de servidor desde la hoja del embed.
+  Future<void> _handleTrackSelected(VideoTrackOption track) async {
+    if (track.url.isEmpty) return;
+    final player = ref.read(activePlayerProvider).engine;
+    ref.read(serverSwitchResumeProvider.notifier).state = (
+      title: widget.title ?? widget.metadataTitle ?? widget.contentId,
+      episode: widget.episode ?? '1',
+      positionMs: player?.state.position.inMilliseconds ?? 0,
+    );
+    try {
+      await player?.pause();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _lastOpenedUrl = track.url);
+  }
+
   ///
   /// Captura la posición y pausa el motor en el instante del cambio, antes de
   /// resolver el servidor nuevo (que puede tardar): así la posición no deriva
@@ -462,7 +478,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   Future<void> _handleServerSelected(SearchResult server) async {
     if (server.url.isEmpty) return;
     final int epNum = int.tryParse(widget.episode ?? '1') ?? 1;
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     ref.read(serverSwitchResumeProvider.notifier).state = (
       title: widget.title ?? widget.metadataTitle ?? widget.contentId,
       episode: widget.episode ?? '1',

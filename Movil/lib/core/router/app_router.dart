@@ -18,6 +18,7 @@ import '../../features/auth/presentation/activate_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/connections_screen.dart';
 import '../../features/schedule/presentation/schedule_screen.dart';
+import '../../features/sports/live_embed_screen.dart';
 import '../../features/avatar/presentation/profile_selection_screen.dart';
 import '../../features/avatar/presentation/profile_edit_screen.dart';
 import '../../features/avatar/presentation/profile_setup_screen.dart';
@@ -211,6 +212,19 @@ final GoRouter appRouter = GoRouter(
       path: '/schedule',
       builder: (context, state) => const ScheduleScreen(),
     ),
+    // Reproductor in-app del embed de un evento Live (lacancha): se usa cuando
+    // no se pudo extraer el m3u8, en vez de mandar al navegador externo.
+    GoRoute(
+      path: '/live-embed',
+      builder: (context, state) {
+        final url = state.uri.queryParameters['url'] ?? '';
+        return LiveEmbedScreen(
+          embedUrl: url,
+          title: state.uri.queryParameters['title'],
+          referer: state.uri.queryParameters['referer'],
+        );
+      },
+    ),
     GoRoute(
       path: '/content/:title',
       builder: (context, state) {
@@ -310,7 +324,9 @@ final GoRouter appRouter = GoRouter(
         final source = state.uri.queryParameters['source'] ?? '';
         final episode = state.uri.queryParameters['episode'];
         final seasonStr = state.uri.queryParameters['season'];
-        final season = (seasonStr != null && seasonStr.isNotEmpty) ? int.tryParse(seasonStr) : null;
+        final season = (seasonStr != null && seasonStr.isNotEmpty)
+            ? int.tryParse(seasonStr)
+            : null;
         final serverName = state.uri.queryParameters['serverName'];
         final category = state.uri.queryParameters['category'];
         final title = state.uri.queryParameters['title'];
@@ -321,7 +337,8 @@ final GoRouter appRouter = GoRouter(
         final logoUrl = state.uri.queryParameters['logoUrl'];
         final year = int.tryParse(state.uri.queryParameters['year'] ?? '');
         final certification = state.uri.queryParameters['certification'];
-        final startPosition = int.tryParse(state.uri.queryParameters['startPosition'] ?? '');
+        final startPosition =
+            int.tryParse(state.uri.queryParameters['startPosition'] ?? '');
         final synopsis = state.uri.queryParameters['synopsis'];
         final video720 = state.uri.queryParameters['video720'];
         final video1080 = state.uri.queryParameters['video1080'];
@@ -337,6 +354,35 @@ final GoRouter appRouter = GoRouter(
             if (decoded is Map) {
               initialHeaders =
                   decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+            }
+          } catch (_) {}
+        }
+
+        // Variantes del manifiesto maestro de un evento Live: el resolvedor las
+        // extrae y aquí se convierten en opciones del menú de calidad.
+        List<QualityOption> liveVariants = const <QualityOption>[];
+        final variantsRaw = state.uri.queryParameters['variants'];
+        if (variantsRaw != null && variantsRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(variantsRaw);
+            if (decoded is List) {
+              liveVariants = decoded
+                  .whereType<Map>()
+                  .map((v) {
+                    final url = v['url']?.toString() ?? '';
+                    return QualityOption(
+                      key: v['key']?.toString() ??
+                          v['label']?.toString() ??
+                          url,
+                      label: v['label']?.toString() ?? '',
+                      url: url,
+                      headers: initialHeaders ?? const <String, String>{},
+                      height: (v['height'] as num?)?.toInt(),
+                      bandwidth: (v['bandwidth'] as num?)?.toInt(),
+                    );
+                  })
+                  .where((q) => q.url.isNotEmpty)
+                  .toList();
             }
           } catch (_) {}
         }
@@ -363,6 +409,8 @@ final GoRouter appRouter = GoRouter(
           video1080: video1080,
           isLive: isLive,
           initialHeaders: initialHeaders,
+          liveVariants: liveVariants,
+          liveCanSeek: state.uri.queryParameters['seekable'] == '1',
         );
       },
     ),
@@ -377,6 +425,7 @@ final GoRouter appRouter = GoRouter(
     ),
   ],
 );
+
 class ProfileWithNavScreen extends ConsumerWidget {
   const ProfileWithNavScreen({super.key});
 
@@ -386,16 +435,18 @@ class ProfileWithNavScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       body: const ProfileScreen(),
-      bottomNavigationBar: bottomBarVisible ? AurisBottomBar(
-        currentIndex: 3,
-        onTap: (index) {
-          final routes = ['/', '/search', '/explore', '/profile'];
-          while (Navigator.canPop(context)) {
-            Navigator.pop(context);
-          }
-          context.go(routes[index]);
-        },
-      ) : null,
+      bottomNavigationBar: bottomBarVisible
+          ? AurisBottomBar(
+              currentIndex: 3,
+              onTap: (index) {
+                final routes = ['/', '/search', '/explore', '/profile'];
+                while (Navigator.canPop(context)) {
+                  Navigator.pop(context);
+                }
+                context.go(routes[index]);
+              },
+            )
+          : null,
     );
   }
 }

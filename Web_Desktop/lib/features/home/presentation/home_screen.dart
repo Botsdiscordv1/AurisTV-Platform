@@ -241,6 +241,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (prev != next && prev != null && _scrollController.hasClients) {
         _scrollController.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
       }
+      // Live: el catálogo de lacancha se refresca al entrar si caducó (TTL).
+      if (next == 'live') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ref.read(liveCatalogProvider.notifier).ensureFresh();
+        });
+      }
     });
     final useMobileLayout = context.useMobileLayout;
     final horizontalPadding = ResponsiveUtils.horizontalPadding(context);
@@ -267,6 +273,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               SliverToBoxAdapter(
                 child: SizedBox(height: useMobileLayout ? (MediaQuery.of(context).padding.top + 58) : 78),
               ),
+
+              // Live: aviso si el catálogo llega vacío (red, DNS del ISP o
+              // cambio de HTML en lacancha).
+              if (currentCategory == 'live')
+                const SliverToBoxAdapter(child: LiveCatalogNotice()),
 
               // 1. Banner Principal (Conectado al Sistema Editorial del Servidor)
               heroBannerItemsAsync.when(

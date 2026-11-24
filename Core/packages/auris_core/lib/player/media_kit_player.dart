@@ -1,218 +1,196 @@
+import 'dart:async';
+
 import 'package:media_kit/media_kit.dart';
+
 import 'auris_player.dart';
 
-/// Adaptador que expone la interfaz [AurisPlayer] usando el motor [media_kit].
+/// Adaptador que expone la interfaz [AurisPlayer] usando el motor [media_kit]
+/// (mpv). Es el motor de Android, iOS, macOS, Windows y Linux.
 ///
-/// Esta es la implementación "histórica" que ya usa Web, Desktop y TV. En
-/// Android móvil compartirá el mismo contrato, por lo que la UI no necesita
-/// cambios cuando el flag `PLAYER_ENGINE=media_kit` está activo.
+/// En Web ya no se usa: allí el motor es `ShakaPlayer` (ver auris_player_factory
+/// y el paquete web de la app).
 class MediaKitPlayer implements AurisPlayer {
-  MediaKitPlayer._();
+  MediaKitPlayer({this.bufferSizeBytes = 32 << 20}) {
+    _player = Player(
+      configuration: PlayerConfiguration(bufferSize: bufferSizeBytes),
+    );
+    _bindStreams();
+  }
 
-  /// Motor subyacente de media_kit. Inicializado bajo demanda.
+  /// Tamaño del buffer de demuxer en bytes.
+  final int bufferSizeBytes;
+
   late final Player _player;
 
-  /// Motor subyacente de media_kit. Accesible mediante .player para enlaces nativos.
+  /// Motor subyacente de media_kit. Lo usan las superficies nativas
+  /// (`VideoController`, `TextureView`, `NativeVideoSurfaceBinder`).
   Player get player => _player;
 
-  /// Motor subyacente de media_kit. Inicializado bajo demanda.
-
-  /// Estado observable derivado del player subyacente.
-  @override
-  AurisPlayerState get state => _buildState();
-
-  /// Streams para que la UI suscriba cambios.
   @override
   final AurisPlayerStreams streams = AurisPlayerStreams();
 
-  /// Band internal tracking.
+  AurisPlayerState _state = const AurisPlayerState();
+
   bool _isDisposed = false;
-  Duration _lastPosition = Duration.zero;
-  Duration _lastDuration = Duration.zero;
-  bool _lastPlaying = false;
-  bool _lastBuffered = true;
-  bool _lastCompleted = false;
-  int _lastWidth = 0;
-  int _lastHeight = 0;
-  double _lastVolume = 1.0;
 
-  MediaKitPlayer() {
-    // _player se inicializa en open(); si open() nunca se llama, isCreated será false.
-  }
+  final List<StreamSubscription<dynamic>> _subs = <StreamSubscription<dynamic>>[];
 
-  /// Construye el estado actual desde el player subyacente usando SOLO player.state.*.
-  /// La API de media_kit expone posición, duración, playing, etc. a través de
-  /// player.state, no como propiedades superiores del Player.
-  AurisPlayerState _buildState() {
+  @override
+  AurisPlayerState get state {
+    if (_isDisposed) return _state;
     final s = _player.state;
-    // Los campos de PlayerState vienen dados por media_kit; usamos valores seguros.
-    // Nota: PlayerState de media_kit 1.1.11 no expone .error directo, usamos ''.
-    final position = _toDuration(s.position);
-    final duration = _toDuration(s.duration);
-    final buffer = _toDuration(s.buffer);
-    final playing = _toBool(s.playing);
-    final buffering = _toBool(!s.playing);
-    // completed: true cuando la posición está casi al final
-    final completed = _toBool(s.position >= s.duration - const Duration(milliseconds: 1000));
-    // width/height pueden ser 0 hasta que el video esté listo
-    final width = _toInt(s.width);
-    final height = _toInt(s.height);
-    // volume viene del player state (0.0 .. 1.0)
-    final volume = _toDouble(s.volume);
-    // error: PlayerState de media_kit no tiene getter .error; usamos cadena vacía.
-    final error = '';
-
-    return AurisPlayerState(
+    final position = s.position;
+    final duration = s.duration;
+    _state = AurisPlayerState(
       position: position,
       duration: duration,
-      buffer: buffer,
-      playing: playing,
-      buffering: buffering,
-      completed: completed,
-      width: width,
-      height: height,
-      rate: 1.0,
-      volume: volume,
+      buffer: s.buffer,
+      playing: s.playing,
+      buffering: s.buffering,
+      completed: duration > Duration.zero &&
+          position >= duration - const Duration(milliseconds: 500),
+      width: s.width ?? 0,
+      height: s.height ?? 0,
+      rate: s.rate,
+      volume: s.volume,
       cueText: '',
-      tracks: const [],
-      error: error,
+      tracks: _mapTracks(),
+    );
+    return _state;
+  }
+
+  /// Traduce las pistas de media_kit al contrato del motor. El `index` es la
+  /// posición dentro de la lista de su tipo, que es lo que recibe
+  /// `selectAudioTrack` / `selectTextTrack`.
+  List<AurisPlayerTrack> _mapTracks() {
+    final Tracks t = _player.state.tracks;
+    final AudioTrack currentAudio = _player.state.track.audio;
+    final SubtitleTrack currentText = _player.state.track.subtitle;
+    final List<AurisPlayerTrack> out = <AurisPlayerTrack>[];
+    for (int i = 0; i < t.audio.length; i++) {
+      final AudioTrack a = t.audio[i];
+      out.add(AurisPlayerTrack(
+        type: 'audio',
+        groupId: 0,
+        index: i,
+        selected: currentAudio.id == a.id,
+        language: a.language ?? '',
+        label: a.title ?? '',
+        codec: a.codec ?? '',
+        channels: 2,
+        bitrate: 0,
+        width: 0,
+        height: 0,
+        id: a.id,
+      ));
+    }
+    for (int i = 0; i < t.subtitle.length; i++) {
+      final SubtitleTrack st = t.subtitle[i];
+      out.add(AurisPlayerTrack(
+        type: 'subtitle',
+        groupId: 0,
+        index: i,
+        selected: currentText.id == st.id,
+        language: st.language ?? '',
+        label: st.title ?? '',
+        codec: '',
+        channels: 0,
+        bitrate: 0,
+        width: 0,
+        height: 0,
+        id: st.id,
+      ));
+    }
+    return out;
+  }
+
+  void _bindStreams() {
+    void add<T>(Stream<T> source, void Function(T) sink) {
+      _subs.add(source.listen(sink));
+    }
+
+    add<Duration>(_player.stream.position, streams.emitPosition);
+    add<Duration>(_player.stream.duration, streams.emitDuration);
+    add<Duration>(_player.stream.buffer, streams.emitBuffer);
+    add<bool>(_player.stream.playing, streams.emitPlaying);
+    add<bool>(_player.stream.buffering, streams.emitBuffering);
+    add<bool>(_player.stream.completed, streams.emitCompleted);
+    add<int?>(_player.stream.width, (int? w) => streams.emitWidth(w ?? 0));
+    add<int?>(_player.stream.height, (int? h) => streams.emitHeight(h ?? 0));
+    add<double>(_player.stream.rate, streams.emitRate);
+    add<double>(_player.stream.volume, streams.emitVolume);
+    add<String>(_player.stream.error, streams.emitError);
+    add<Tracks>(_player.stream.tracks, (Tracks _) {
+      if (!_isDisposed) streams.emitTracks(_mapTracks());
+    });
+  }
+
+  @override
+  Future<void> openUrl(
+    String url, {
+    Map<String, String> headers = const {},
+    bool play = true,
+    String? mimeType,
+  }) async {
+    await _player.open(
+      Media(url, httpHeaders: headers),
+      play: play,
     );
   }
 
-  Duration _toDuration(dynamic v) {
-    if (v is Duration) return v;
-    if (v is int) return Duration(milliseconds: v);
-    if (v is double) return Duration(milliseconds: v.toInt());
-    return Duration.zero;
-  }
-
-  bool _toBool(dynamic v) {
-    if (v is bool) return v;
-    return false;
-  }
-
-  int _toInt(dynamic v) {
-    if (v is int) return v;
-    if (v is double) v.toInt();
-    return 0;
-  }
-
-  double _toDouble(dynamic v) {
-    if (v is num) return v.toDouble();
-    if (v is int) return v.toDouble();
-    return 1.0;
-  }
-
-  /// Notifica a los streams que el estado cambió; llama buildState y emite.
-  void _notifyState() {
-    final newState = _buildState();
-    if (newState.position != _lastPosition) {
-      streams.position.add(newState.position);
-      _lastPosition = newState.position;
-    }
-    if (newState.duration != _lastDuration) {
-      streams.duration.add(newState.duration);
-      _lastDuration = newState.duration;
-    }
-    if (newState.playing != _lastPlaying) {
-      streams.playing.add(newState.playing);
-      _lastPlaying = newState.playing;
-    }
-    if (newState.buffering != _lastBuffered) {
-      streams.buffering.add(newState.buffering);
-      _lastBuffered = newState.buffering;
-    }
-    if (newState.completed != _lastCompleted) {
-      streams.completed.add(newState.completed);
-      _lastCompleted = newState.completed;
-    }
-    if (newState.width != _lastWidth) {
-      streams.width.add(newState.width);
-      _lastWidth = newState.width;
-    }
-    if (newState.height != _lastHeight) {
-      streams.height.add(newState.height);
-      _lastHeight = newState.height;
-    }
-    if (newState.volume != _lastVolume) {
-      streams.volume.add(newState.volume);
-      _lastVolume = newState.volume;
-    }
-  }
-
-  // ---------- AurisPlayer implementation ----------
+  @override
+  Future<void> play() => _player.play();
 
   @override
-  Future<void> open(Media media) async {
-    await _player.open(media);
-    _notifyState();
-  }
+  Future<void> pause() => _player.pause();
 
   @override
-  Future<void> play() async {
-    await _player.play();
-    _notifyState();
-  }
+  Future<void> stop() => _player.stop();
 
   @override
-  Future<void> pause() async {
-    await _player.pause();
-    _notifyState();
-  }
-
-  @override
-  Future<void> stop() async {
-    await _player.stop();
-    _lastPosition = Duration.zero;
-    _lastDuration = Duration.zero;
-    _lastPlaying = false;
-    _lastBuffered = true;
-    _lastCompleted = false;
-    _lastWidth = 0;
-    _lastHeight = 0;
-    _lastVolume = 1.0;
-    _notifyState();
-  }
-
-  @override
-  Future<void> seek(Duration position) async {
-    await _player.seek(position);
-    _notifyState();
-  }
+  Future<void> seek(Duration position) => _player.seek(position);
 
   @override
   Future<void> setRate(double rate) async {
-    // media_kit no siempre tiene setPlaybackRate; avisamos y mantenemos valor por defecto.
-    _notifyState();
+    try {
+      await _player.setRate(rate);
+    } catch (_) {}
   }
 
   @override
   Future<void> setVolume(double volume) async {
     try {
-      await _player.setVolume(volume);
+      await _player.setVolume(volume.clamp(0, 100));
     } catch (_) {}
-    _notifyState();
   }
 
   @override
   Future<void> selectAudioTrack(int groupId, int trackIndex) async {
-    _notifyState();
+    final List<AudioTrack> audio = _player.state.tracks.audio;
+    if (trackIndex < 0 || trackIndex >= audio.length) return;
+    await _player.setAudioTrack(audio[trackIndex]);
   }
 
   @override
   Future<void> selectTextTrack(int groupId, int trackIndex) async {
-    _notifyState();
+    final List<SubtitleTrack> subs = _player.state.tracks.subtitle;
+    if (trackIndex < 0 || trackIndex >= subs.length) return;
+    await _player.setSubtitleTrack(subs[trackIndex]);
   }
 
   @override
   Future<void> disableTextTracks() async {
-    _notifyState();
+    await _player.setSubtitleTrack(SubtitleTrack.no());
   }
 
   @override
   Future<void> dispose() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    for (final StreamSubscription<dynamic> sub in _subs) {
+      await sub.cancel();
+    }
+    _subs.clear();
     try {
       await _player.dispose();
     } catch (_) {}
@@ -221,8 +199,7 @@ class MediaKitPlayer implements AurisPlayer {
 
   @override
   bool get isCreated {
-    // media_kit no siempre expone isInitialized de forma directa.
-    // Usamos heurística: si el player tiene duración positiva, considéralo creado.
+    if (_isDisposed) return false;
     try {
       return _player.state.duration > Duration.zero;
     } catch (_) {

@@ -74,12 +74,14 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.onAudioBoost,
     this.isFullscreen = false,
     this.isLive = false,
+    this.onTrackSelected,
   });
 
   final VoidCallback? onBack;
   final bool? showBackButton;
   final String? video720;
   final String? video1080;
+  final ValueChanged<VideoTrackOption>? onTrackSelected;
 
   /// Episodios ya cargados por la pantalla (hoja de episodios del embed).
   final List<EpisodeInfo> episodes;
@@ -138,9 +140,9 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
   final EmbeddedInputMode inputMode;
 
   /// Superficie de vídeo propia de la plataforma (p. ej. `SurfaceView` en
-  /// Android). Con `null` se usa la textura de `media_kit` (`Video`), que es el
-  /// comportamiento de Web/Desktop. Los controles y el estado siguen siendo
-  /// los de este widget.
+  /// Android). Con `null` se usa la superficie del motor activo: el `<video>`
+  /// de Shaka en Web o la textura de `media_kit` en escritorio. Los controles y
+  /// el estado siguen siendo los de este widget.
   final EmbeddedVideoLayerBuilder? videoLayerBuilder;
 
   @override
@@ -151,7 +153,6 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   Timer? _hideControlsTimer;
   StreamSubscription? _posSub;
   StreamSubscription? _playSub;
-  StreamSubscription? _bufSub;
   StreamSubscription? _bufferProgressSub;
   StreamSubscription? _durSub;
   StreamSubscription? _compSub;
@@ -169,7 +170,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   bool _showControls = false;
   bool _isPlaying = false;
   bool _isCompleted = false;
-  bool _isBuffering = false;
+
   bool _isDraggingSlider = false;
   double _dragPositionSeconds = 0.0;
   bool _hasLoadedFirstFrame = false;
@@ -216,6 +217,9 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
   // --- Quality options state ---
   List<QualityOption> _discoveredQualities = [];
+
+  /// El directo guarda segmentos detrás del borde en vivo (DVR).
+  bool _liveCanSeek = false;
   String _currentSelectedQuality = 'auto';
   String? _masterStreamUrl;
 
@@ -249,7 +253,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     // bloquea o el player queda parado después del layout recálculo.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final player = ref.read(activePlayerProvider).player;
+      final player = ref.read(activePlayerProvider).engine;
       if (player != null && !player.state.playing && player.state.position.inMilliseconds > 0) {
         player.play();
       }
@@ -267,7 +271,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     notifier.setUiState(PlayerUIState.full);
 
     final active = ref.read(activePlayerProvider);
-    final player = active.player;
+    final player = active.engine;
 
     if (player != null) {
       // Comparar tanto el episodio como la serie y la URL para decidir si reutilizar.
@@ -304,7 +308,20 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _loadSource();
   }
 
-  void _handlePlayReplay(Player? player) {
+  /// Devuelve el foco al player tras interactuar con él.
+  ///
+  /// Sin esto, J/K/L (±10 s, play/pausa) dejaban de responder en cuanto el
+  /// foco se iba a otro botón de la página (menús del player, chips, paneles
+  /// del watch): solo se pedía foco en `initState`.
+  void _ensureKeyboardFocus() {
+    if (_isTouchInput || !mounted) return;
+    if (!_focusNode.hasFocus && _focusNode.canRequestFocus) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  void _handlePlayReplay(AurisPlayer? player) {
+    _ensureKeyboardFocus();
     if (_isCompleted) {
       player?.seek(Duration.zero);
       player?.play();
@@ -317,9 +334,9 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _startHideTimer();
   }
 
-  void _setupListeners(Player player) {
+  void _setupListeners(AurisPlayer player) {
     _playSub?.cancel();
-    _playSub = player.stream.playing.listen((playing) {
+    _playSub = player.streams.playing.listen((playing) {
       if (mounted) {
         setState(() {
           _isPlaying = playing;
@@ -331,18 +348,13 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       }
     });
 
-    _bufSub?.cancel();
-    _bufSub = player.stream.buffering.listen((buffering) {
-      if (mounted) setState(() => _isBuffering = buffering);
-    });
-
     _bufferProgressSub?.cancel();
-    _bufferProgressSub = player.stream.buffer.listen((buf) {
+    _bufferProgressSub = player.streams.buffer.listen((buf) {
       if (mounted) setState(() => _bufferProgress = buf);
     });
 
     _posSub?.cancel();
-    _posSub = player.stream.position.listen((pos) {
+    _posSub = player.streams.position.listen((pos) {
       if (!mounted) return;
       if (!_isDraggingSlider) {
         setState(() {
@@ -376,7 +388,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     if (player.state.duration > Duration.zero) {
       _duration = player.state.duration;
     }
-    _durSub = player.stream.duration.listen((dur) {
+    _durSub = player.streams.duration.listen((dur) {
       if (mounted) setState(() => _duration = dur);
 
       if (!_resumeApplied && _pendingResumeMs > 3000 && dur > Duration.zero) {
@@ -386,7 +398,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     });
 
     _compSub?.cancel();
-    _compSub = player.stream.completed.listen((completed) {
+    _compSub = player.streams.completed.listen((completed) {
       if (mounted) setState(() => _isCompleted = completed);
       if (completed && widget.onEpisodeEnd != null) {
         widget.onEpisodeEnd!();
@@ -396,13 +408,13 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     // Dimensiones reales del video: definen dónde quedan las barras negras y,
     // por lo tanto, dónde puede vivir la iluminación cinematográfica.
     _widthSub?.cancel();
-    _widthSub = player.stream.width.listen((w) {
-      if (!mounted || w == null || w <= 0 || w == _videoWidth) return;
+    _widthSub = player.streams.width.listen((w) {
+      if (!mounted || w <= 0 || w == _videoWidth) return;
       setState(() => _videoWidth = w);
     });
     _heightSub?.cancel();
-    _heightSub = player.stream.height.listen((h) {
-      if (!mounted || h == null || h <= 0 || h == _videoHeight) return;
+    _heightSub = player.streams.height.listen((h) {
+      if (!mounted || h <= 0 || h == _videoHeight) return;
       setState(() => _videoHeight = h);
     });
   }
@@ -471,7 +483,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         });
       }
     } else {
-      _parseHlsVariantsIfNeeded(widget.sourceUrl, widget.headers);
+      _parseHlsVariantsIfNeeded(widget.sourceUrl, widget.headers)
+          .then((variants) => _detectLiveRewind(
+                widget.sourceUrl,
+                widget.headers,
+                variants,
+              ));
     }
 
     await notifier.play(
@@ -491,7 +508,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       headers: widget.headers,
     );
 
-    final player = ref.read(activePlayerProvider).player;
+    // La carga puede terminar después de salir del watch (cambio de episodio,
+    // atrás): sin este guard `ref.read` lanza "Cannot use ref after the widget
+    // was disposed" desde el callback del motor.
+    if (!mounted) return;
+    final player = ref.read(activePlayerProvider).engine;
     if (player != null) {
       _setupListeners(player);
     }
@@ -531,7 +552,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     }
   }
 
-  Future<void> _parseHlsVariantsIfNeeded(String url, Map<String, String> headers) async {
+  Future<List<QualityOption>> _parseHlsVariantsIfNeeded(
+      String url, Map<String, String> headers) async {
     if (!HlsVariantParser.isHlsUrl(url)) {
       if (mounted) {
         setState(() {
@@ -539,7 +561,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
           _currentSelectedQuality = 'auto';
         });
       }
-      return;
+      return const [];
     }
 
     try {
@@ -549,13 +571,92 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
           _discoveredQualities = qualities;
         });
       }
-    } catch (_) {}
+      return qualities;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Decide si el directo permite retroceder mirando su playlist de media.
+  Future<void> _detectLiveRewind(
+    String masterUrl,
+    Map<String, String> headers,
+    List<QualityOption> variants,
+  ) async {
+    if (!widget.isLive) return;
+    if (!HlsVariantParser.isHlsUrl(masterUrl)) return;
+    final String target =
+        variants.isNotEmpty ? variants.first.url : masterUrl;
+    final bool ok =
+        await HlsVariantParser.allowsRewind(target, headers: headers);
+    if (mounted) setState(() => _liveCanSeek = ok);
+  }
+
+  /// Salta al último segmento del directo (borde en vivo).
+  void _goToLiveEdge() {
+    if (!widget.isLive || !_liveCanSeek) return;
+    final player = ref.read(activePlayerProvider).engine;
+    if (player == null) return;
+    final Duration target = _duration > const Duration(seconds: 3)
+        ? _duration - const Duration(seconds: 1)
+        : _position;
+    unawaited(player.seek(target));
+    _startHideTimer();
+  }
+
+  /// Cápsula LIVE: badge estático sin DVR; botón que vuelve al directo si lo hay.
+  Widget _buildLivePill() {
+    final Widget content = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0x4D000000),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              color: Color(0xFFE53935),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            'EN VIVO',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 2),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: _liveCanSeek
+            ? MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: _goToLiveEdge,
+                  child: content,
+                ),
+              )
+            : content,
+      ),
+    );
   }
 
   Future<void> _changeQuality(String qualityKey) async {
     if (_currentSelectedQuality == qualityKey) return;
 
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     if (player == null) return;
 
     String? targetUrl;
@@ -587,11 +688,14 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     });
 
     try {
-      await player.open(Media(targetUrl, httpHeaders: targetHeaders));
+      await player.openUrl(targetUrl, headers: targetHeaders);
       if (currentPosition > Duration.zero) {
         await player.seek(currentPosition);
       }
       await player.play();
+      // Cerrar el panel deja el foco en el botón del menú: se devuelve al
+      // player para que J/K/L sigan respondiendo.
+      _ensureKeyboardFocus();
       // Al reabrir, media_kit puede crear un <video> nuevo: se reengancha el
       // boost a ese elemento si estaba activo.
       if (_boostActive) widget.onAudioBoost?.call(_volume / 100);
@@ -632,7 +736,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   /// al 100 % y la ganancia extra se hace con WebAudio; media_kit en
   /// escritorio acepta el valor directo. Nunca se toca el volumen del sistema.
   void _applyEngineVolume() {
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     final double target =
         widget.isFullscreen ? _volume : _volume.clamp(0.0, 100.0);
     if (target <= 100) {
@@ -656,20 +760,61 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _boostActive = true;
   }
 
-  List<AudioTrack> get _audioTracks {
-    final tracks = ref.read(activePlayerProvider).player?.state.tracks;
-    if (tracks == null) return const <AudioTrack>[];
-    return tracks.audio
-        .where((t) => t.id != 'auto' && t.id != 'no')
-        .toList();
+  String? _selectedSseTrackUrl;
+
+  List<VideoTrackOption> get _sseAudioTracks {
+    final active = ref.watch(activePlayerProvider);
+    return active.availableTracks.where((t) => !t.isDownload).toList();
   }
 
-  List<SubtitleTrack> get _subtitleTracks {
-    final tracks = ref.read(activePlayerProvider).player?.state.tracks;
-    if (tracks == null) return const <SubtitleTrack>[];
-    return tracks.subtitle
-        .where((t) => t.id != 'auto' && t.id != 'no')
-        .toList();
+  bool _isSelectedSseTrack(VideoTrackOption t) {
+    final currentUrl = _selectedSseTrackUrl ?? widget.sourceUrl;
+    return t.url == currentUrl;
+  }
+
+  String get _selectedAudioLabel {
+    final active = ref.watch(activePlayerProvider);
+    final currentUrl = _selectedSseTrackUrl ?? widget.sourceUrl;
+    final match = active.availableTracks.firstWhereOrNull((t) => t.url == currentUrl);
+    final target = match ?? active.availableTracks.firstOrNull;
+    if (target == null) return 'Predeterminado';
+    return target.quality.isNotEmpty ? '${target.label} - ${target.quality}' : target.label;
+  }
+
+  Future<void> _changeSseTrack(VideoTrackOption track) async {
+    final player = ref.read(activePlayerProvider).engine;
+    if (player == null) {
+      widget.onTrackSelected?.call(track);
+      return;
+    }
+
+    final currentPosition = player.state.position;
+    setState(() {
+      _selectedSseTrackUrl = track.url;
+      _showSettingsPanel = false;
+      _settingsView = SettingsView.main;
+    });
+
+    try {
+      await player.openUrl(
+        track.url,
+        headers: track.headers.isNotEmpty ? track.headers : widget.headers,
+      );
+      if (currentPosition > Duration.zero) {
+        await player.seek(currentPosition);
+      }
+      await player.play();
+      _ensureKeyboardFocus();
+    } catch (e) {
+      debugPrint('[CleanEmbeddedPlayer] _changeSseTrack error: $e');
+      widget.onTrackSelected?.call(track);
+    }
+  }
+
+  List<AurisPlayerTrack> get _subtitleTracks {
+    final engine = ref.read(activePlayerProvider).engine;
+    if (engine == null) return const <AurisPlayerTrack>[];
+    return engine.state.tracks.where((t) => t.isSubtitle).toList();
   }
 
   /// Etiqueta legible de una pista: título, idioma o id como último recurso.
@@ -680,30 +825,24 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     return lang.isNotEmpty ? lang.toUpperCase() : id;
   }
 
-  bool _isSelectedAudio(AudioTrack t) {
-    final cur = ref.read(activePlayerProvider).player?.state.track.audio;
-    return cur != null && cur.id == t.id;
-  }
-
-  bool _isSelectedSubtitle(SubtitleTrack t) {
-    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
-    return cur != null && cur.id == t.id;
-  }
+  bool _isSelectedSubtitle(AurisPlayerTrack t) => t.selected;
 
   bool get _isSubtitlesOff {
-    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
-    return cur == null || cur.id == 'no' || cur.id == 'auto';
-  }
-
-  String get _selectedAudioLabel {
-    final cur = ref.read(activePlayerProvider).player?.state.track.audio;
-    return cur == null ? 'Auto' : _trackLabel(cur.title, cur.language, cur.id);
+    final engine = ref.read(activePlayerProvider).engine;
+    if (engine == null) return true;
+    return !engine.state.tracks.any((t) => t.isSubtitle && t.selected);
   }
 
   String get _selectedSubtitleLabel {
-    if (_isSubtitlesOff) return 'Desactivados';
-    final cur = ref.read(activePlayerProvider).player?.state.track.subtitle;
-    return _trackLabel(cur!.title, cur.language, cur.id);
+    final engine = ref.read(activePlayerProvider).engine;
+    if (engine != null) {
+      for (final AurisPlayerTrack t in engine.state.tracks) {
+        if (t.isSubtitle && t.selected) {
+          return _trackLabel(t.label, t.language, t.id);
+        }
+      }
+    }
+    return 'Desactivados';
   }
 
 
@@ -732,7 +871,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   }
 
   void _skipOpEd() {
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     if (player == null) return;
     final current = player.state.position;
     final duration = player.state.duration;
@@ -747,7 +886,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
   void _setHold2x(bool holding) {
     if (_isHolding2x == holding) return;
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     if (mounted) {
       setState(() {
         _isHolding2x = holding;
@@ -770,7 +909,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   }
 
   void _seekToPercent(double percent) {
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
     if (_duration.inMilliseconds > 0) {
       final targetMs = (_duration.inMilliseconds * percent).toInt();
       player?.seek(Duration(milliseconds: targetMs));
@@ -781,7 +920,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     final key = event.logicalKey;
-    final player = ref.read(activePlayerProvider).player;
+    final player = ref.read(activePlayerProvider).engine;
 
     if (key == LogicalKeyboardKey.space) {
       if (event is KeyDownEvent) {
@@ -943,7 +1082,6 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     _hideControlsTimer?.cancel();
     _posSub?.cancel();
     _playSub?.cancel();
-    _bufSub?.cancel();
     _bufferProgressSub?.cancel();
     _durSub?.cancel();
     _compSub?.cancel();
@@ -990,7 +1128,17 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         aspectRatio: _videoAspect,
       );
     }
-    if (controller == null) return const ColoredBox(color: Colors.black);
+    // Web: el motor Shaka pinta su propio <video> (sin textura de media_kit).
+    if (controller == null) {
+      final Widget? webSurface =
+          WebVideoSurface.build(aspectRatio: _videoAspect);
+      if (webSurface != null) {
+        return Center(
+          child: Container(color: Colors.black, child: webSurface),
+        );
+      }
+      return const ColoredBox(color: Colors.black);
+    }
     // El video se ajusta a su relación de aspecto real: así el `<video>` nunca
     // queda con barras negras propias y el espacio sobrante de la tarjeta lo
     // rellena la capa ambiente.
@@ -1007,17 +1155,22 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     );
   }
 
-  String _formatDuration(Duration d) {
-    final int minutes = d.inMinutes;
+  String _formatDuration(Duration d, {bool withHours = false}) {
+    final int hours = d.inHours;
+    final int minutes = d.inMinutes % 60;
     final int seconds = d.inSeconds % 60;
-    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    if (withHours || hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    } else {
+      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final active = ref.watch(activePlayerProvider);
-    final player = active.player;
-    final controller = active.controller ?? _fallbackControllerFor(player);
+    final player = active.engine;
+    final controller = active.controller ?? _fallbackControllerFor(active.player);
 
     final bool isInitialLoading = !_hasLoadedFirstFrame && !_isPlaying && _position.inMilliseconds == 0;
     final bool isTabletOrDesktop = MediaQuery.sizeOf(context).width >= 768;
@@ -1082,6 +1235,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       autofocus: !_isTouchInput,
       onKeyEvent: _isTouchInput ? null : (node, event) => _handleKeyEvent(node, event),
       child: MouseRegion(
+        onEnter: _isTouchInput ? null : (_) => _ensureKeyboardFocus(),
         onHover: _isTouchInput
             ? null
             : (_) {
@@ -1089,6 +1243,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               },
         child: GestureDetector(
           onTap: () {
+            _ensureKeyboardFocus();
             if (_isHolding2x) return;
             if (!isInitialLoading) {
               _handlePlayReplay(player);
@@ -1103,9 +1258,10 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
 
               // 1. Capa de Video real
               // La superficie la puede inyectar la plataforma (Android nativo);
-              // sin inyección se usa la textura de media_kit, como en Web.
+              // sin inyección la resuelve el motor: Shaka (<video>) en Web o la
+              // textura de media_kit en escritorio.
               Positioned.fill(
-                child: _buildVideoLayer(context, player, controller),
+                child: _buildVideoLayer(context, active.player, controller),
               ),
 
               // 2. Fase de Carga Inicial
@@ -1310,8 +1466,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                                                     if (!isTabletOrMobile) ...[
-                            timelineWidget,
-                            const SizedBox(height: 6),
+                            if (!widget.isLive || _liveCanSeek) ...[
+                              timelineWidget,
+                              const SizedBox(height: 6),
+                            ],
+                            if (widget.isLive) _buildLivePill(),
                           ],
 
                           // --- 2. ytp-chrome-controls (Height 56px, Web Desktop Proporciones Ampliadas) ---// --- 2. ytp-chrome-controls (Height 56px, Web Desktop Proporciones Ampliadas) ---
@@ -1363,11 +1522,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                           ),
                                         ),
                                       ),
-                                    if (isTabletOrDesktop)
+                                    if (isTabletOrDesktop && !isMovie)
                                       const SizedBox(width: 8),
 
                                     // 2. ytp-prev-button & ytp-next-button (Navigation Frosted Glass Pill 46px)
-                                    if (isTabletOrDesktop) ...[
+                                    if (isTabletOrDesktop && !isMovie) ...[
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(20),
                                         child: Container(
@@ -1576,53 +1735,58 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                                 Padding(
                                                   padding: const EdgeInsets.symmetric(horizontal: 14),
                                                   child: Center(
-                                                    child: RichText(
-                                                      text: TextSpan(
-                                                        children: [
-                                                          TextSpan(
-                                                            text: _showRemainingTime
-                                                                ? '-${_formatDuration(_duration > _position ? _duration - _position : Duration.zero)}'
-                                                                : _formatDuration(_position),
-                                                            style: const TextStyle(
-                                                              color: Colors.white,
-                                                              fontSize: 13.0,
-                                                              fontWeight: FontWeight.w600,
-                                                              letterSpacing: 0.2,
-                                                              shadows: [
-                                                                Shadow(
-                                                                  offset: Offset(0, 0),
-                                                                  blurRadius: 2,
-                                                                  color: Colors.black,
+                                                    child: Builder(
+                                                      builder: (context) {
+                                                        final bool totalHasHours = _duration.inHours > 0;
+                                                        return RichText(
+                                                          text: TextSpan(
+                                                            children: [
+                                                              TextSpan(
+                                                                text: _showRemainingTime
+                                                                    ? '-${_formatDuration(_duration > _position ? _duration - _position : Duration.zero, withHours: totalHasHours)}'
+                                                                    : _formatDuration(_position, withHours: totalHasHours),
+                                                                style: const TextStyle(
+                                                                  color: Colors.white,
+                                                                  fontSize: 13.0,
+                                                                  fontWeight: FontWeight.w600,
+                                                                  letterSpacing: 0.2,
+                                                                  shadows: [
+                                                                    Shadow(
+                                                                      offset: Offset(0, 0),
+                                                                      blurRadius: 2,
+                                                                      color: Colors.black,
+                                                                    ),
+                                                                  ],
                                                                 ),
-                                                              ],
-                                                            ),
-                                                          ),
-                                                          const TextSpan(
-                                                            text: ' / ',
-                                                            style: TextStyle(
-                                                              color: Colors.white70,
-                                                              fontSize: 13.0,
-                                                              fontWeight: FontWeight.normal,
-                                                            ),
-                                                          ),
-                                                          TextSpan(
-                                                            text: _formatDuration(_duration),
-                                                            style: const TextStyle(
-                                                              color: Colors.white70,
-                                                              fontSize: 13.0,
-                                                              fontWeight: FontWeight.normal,
-                                                              letterSpacing: 0.2,
-                                                              shadows: [
-                                                                Shadow(
-                                                                  offset: Offset(0, 0),
-                                                                  blurRadius: 2,
-                                                                  color: Colors.black,
+                                                              ),
+                                                              const TextSpan(
+                                                                text: ' / ',
+                                                                style: TextStyle(
+                                                                  color: Colors.white70,
+                                                                  fontSize: 13.0,
+                                                                  fontWeight: FontWeight.normal,
                                                                 ),
-                                                              ],
-                                                            ),
+                                                              ),
+                                                              TextSpan(
+                                                                text: _formatDuration(_duration, withHours: totalHasHours),
+                                                                style: const TextStyle(
+                                                                  color: Colors.white70,
+                                                                  fontSize: 13.0,
+                                                                  fontWeight: FontWeight.normal,
+                                                                  letterSpacing: 0.2,
+                                                                  shadows: [
+                                                                    Shadow(
+                                                                      offset: Offset(0, 0),
+                                                                      blurRadius: 2,
+                                                                      color: Colors.black,
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                              ),
+                                                            ],
                                                           ),
-                                                        ],
-                                                      ),
+                                                        );
+                                                      },
                                                     ),
                                                   ),
                                                 ),
@@ -1642,7 +1806,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     // 1. "Saltar OP/ED" Standalone Frosted Glass Capsule (46px)
-                                    if (!isTheme && !isMovie) ...[
+                                    // En Live no hay opening/ending que saltar.
+                                    if (!isTheme && !isMovie && !widget.isLive) ...[
                                       MouseRegion(
                                         onEnter: (_) => setState(() => _isSkipOpEdHovered = true),
                                         onExit: (_) => setState(() => _isSkipOpEdHovered = false),
@@ -1802,12 +1967,12 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                           ),
                                           icon: AurisIcon(
-                                            AurisIcons.expand,
+                                            widget.isFullscreen ? AurisIcons.exitFullscreen : AurisIcons.expand,
                                             color: Colors.white,
                                             size: 23,
                                           ),
                                           onPressed: widget.onExpandPressed,
-                                          tooltip: 'Pantalla completa (F)',
+                                          tooltip: widget.isFullscreen ? 'Salir de pantalla completa (F)' : 'Pantalla completa (F)',
                                         ),
                                       ],
                                     ),
@@ -1820,7 +1985,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                           ),
                           if (isTabletOrMobile) ...[
                             const SizedBox(height: 6),
-                            timelineWidget,
+                            if (!widget.isLive || _liveCanSeek) timelineWidget,
+                            if (widget.isLive) _buildLivePill(),
                           ],
                         ],
                       ),
@@ -2053,11 +2219,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                     ),
                   ),
 
-              // 2. Audio (pistas reales del motor).
-              if (_audioTracks.length > 1)
+              // 2. Idioma (Pistas SSE / Streams).
+              if (_sseAudioTracks.isNotEmpty)
                 _buildSettingsTile(
-                  customSvgIcon: AurisIcons.volumeHigh,
-                  title: 'Audio',
+                  customSvgIcon: AurisIcons.language,
+                  title: 'Idioma',
                   trailingText: _selectedAudioLabel,
                   onTap: () => setState(() => _settingsView = SettingsView.audio),
                 ),
@@ -2082,8 +2248,9 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                 },
               ),
 
-              // 4. Velocidad de reproducción (YouTube Speed)
-              _buildSettingsTile(
+              // 4. Velocidad de reproducción (YouTube Speed). En Live no se ofrece.
+              if (!widget.isLive)
+                _buildSettingsTile(
                 customSvgIcon: AurisIcons.playbackSpeed,
                 title: 'Velocidad de reproducción',
                 trailingText: _playbackSpeed == 1.0 ? 'Normal' : '${_playbackSpeed}x',
@@ -2111,7 +2278,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   trailingText: simplifySourceName(widget.source),
                   onTap: () => setState(() => _settingsView = SettingsView.servers),
                 ),
-              if (widget.episodes.isNotEmpty)
+              if (widget.isFullscreen && widget.episodes.isNotEmpty)
                 _buildSettingsTile(
                   customSvgIcon: AurisIcons.episodes,
                   title: 'Episodios',
@@ -2120,15 +2287,14 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                       setState(() => _settingsView = SettingsView.episodes),
                 ),
 
-              // 7. Volumen con boost 200 % (solo en pantalla completa).
-              if (widget.isFullscreen)
-                _buildSettingsTile(
-                  customSvgIcon: AurisIcons.volumeHigh,
-                  title: 'Volumen',
-                  trailingText:
-                      '${_volume.round()}%${_volume > 100 ? ' · Boost' : ''}',
-                  onTap: () => setState(() => _settingsView = SettingsView.volume),
-                ),
+              // 7. Volumen.
+              _buildSettingsTile(
+                customSvgIcon: AurisIcons.volumeHigh,
+                title: 'Volumen',
+                trailingText:
+                    '${_volume.round()}%${_volume > 100 ? ' · Boost' : ''}',
+                onTap: () => setState(() => _settingsView = SettingsView.volume),
+              ),
             ] else if (_settingsView == SettingsView.quality) ...[
               _buildSubMenuHeader(
                 title: 'Calidad de video',
@@ -2150,17 +2316,17 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               }),
             ] else if (_settingsView == SettingsView.audio) ...[
               _buildSubMenuHeader(
-                title: 'Audio',
+                title: 'Idioma / Streams SSE',
                 onBack: () => setState(() => _settingsView = SettingsView.main),
               ),
-              ..._audioTracks.map((track) {
+              ..._sseAudioTracks.map((track) {
+                final displayLabel = track.quality.isNotEmpty
+                    ? '${track.label} - ${track.quality}'
+                    : (track.label.isNotEmpty ? track.label : 'Pista');
                 return _buildSubMenuOption(
-                  label: _trackLabel(track.title, track.language, track.id),
-                  isSelected: _isSelectedAudio(track),
-                  onTap: () {
-                    ref.read(activePlayerProvider).player?.setAudioTrack(track);
-                    setState(() => _settingsView = SettingsView.main);
-                  },
+                  label: displayLabel,
+                  isSelected: _isSelectedSseTrack(track),
+                  onTap: () => _changeSseTrack(track),
                 );
               }),
             ] else if (_settingsView == SettingsView.subtitles) ...[
@@ -2174,15 +2340,15 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                 onTap: () {
                   ref
                       .read(activePlayerProvider)
-                      .player
-                      ?.setSubtitleTrack(SubtitleTrack.no());
+                      .engine
+                      ?.disableTextTracks();
                   setState(() => _settingsView = SettingsView.main);
                 },
               ),
               ..._subtitleTracks.map((track) {
                 return _buildSubMenuOption(
                   label: _trackLabel(
-                    track.title,
+                    track.label,
                     track.language,
                     track.id,
                   ),
@@ -2190,8 +2356,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                   onTap: () {
                     ref
                         .read(activePlayerProvider)
-                        .player
-                        ?.setSubtitleTrack(track);
+                        .engine
+                        ?.selectTextTrack(track.groupId, track.index);
                     setState(() => _settingsView = SettingsView.main);
                   },
                 );
@@ -2304,7 +2470,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                       _playbackSpeed = speed;
                       _settingsView = SettingsView.main;
                     });
-                    final player = ref.read(activePlayerProvider).player;
+                    final player = ref.read(activePlayerProvider).engine;
                     player?.setRate(speed);
                   },
                 );
@@ -2356,7 +2522,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     if (minutes > 0) {
       _sleepTimer = Timer(Duration(minutes: minutes), () {
         if (mounted) {
-          final player = ref.read(activePlayerProvider).player;
+          final player = ref.read(activePlayerProvider).engine;
           player?.pause();
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -2476,14 +2642,14 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
               child: Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? AurisPalette.brand : Colors.white,
+                  color: Colors.white,
                   fontSize: 13,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                 ),
               ),
             ),
             if (isSelected)
-              const Icon(Icons.check_rounded, color: AurisPalette.brand, size: 18),
+              const Icon(Icons.check_rounded, color: Colors.white, size: 18),
           ],
         ),
       ),

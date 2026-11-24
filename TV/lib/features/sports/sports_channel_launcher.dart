@@ -42,6 +42,8 @@ Future<void> _playResolved(BuildContext context, ContentSports event, String emb
       url: resolved.m3u8,
       source: '',
       headers: {'Referer': resolved.referer, 'User-Agent': _kBrowserUa},
+      variants: resolved.variants,
+      canSeek: resolved.canSeek,
     );
   } else {
     // Fallback: embed en el reproductor WebView embebido.
@@ -55,6 +57,8 @@ void _openPlayer(
   required String url,
   required String source,
   Map<String, String>? headers,
+  List<LacanchaVariant> variants = const <LacanchaVariant>[],
+  bool canSeek = false,
 }) {
   final contentId = M3uParser.stableId(url);
   final uri = Uri(
@@ -69,6 +73,21 @@ void _openPlayer(
       if (event.posterUrl.isNotEmpty) 'posterUrl': event.posterUrl,
       if (event.bannerUrl.isNotEmpty) 'bannerUrl': event.bannerUrl,
       if (headers != null) 'headers': jsonEncode(headers),
+      // Variantes del manifiesto maestro ya extraídas por el resolvedor: el
+      // menú de calidad del player las usa tal cual (sin re-descargarlas).
+      if (variants.isNotEmpty)
+        'variants': jsonEncode([
+          for (final v in variants)
+            {
+              'key': v.label,
+              'label': v.label,
+              'url': v.uri,
+              'height': v.height,
+              'bandwidth': v.bandwidth,
+            },
+        ]),
+      // Solo si la playlist guarda segmentos detrás del directo.
+      'seekable': canSeek ? '1' : '0',
     },
   );
   context.push(uri.toString());

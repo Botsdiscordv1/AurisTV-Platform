@@ -46,7 +46,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
   /// El motor es compartido con el fullscreen: solo actúan en modo mini.
   StreamSubscription<Duration>? _miniPosSub;
   StreamSubscription<bool>? _miniCompletedSub;
-  Player? _listenedPlayer;
+  AurisPlayer? _listenedPlayer;
   /// Estado de la superficie nativa del mini (solo Móvil con modo nativo).
   Player? _nativePlayer;
   int? _nativeViewId;
@@ -421,6 +421,20 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
       );
     }
 
+    // Web: el motor Shaka reengancha su <video> en el mini sin recrearlo,
+    // así la reproducción continúa al minimizar.
+    if (state.controller == null) {
+      final AurisPlayerState? engineState = state.engine?.state;
+      final double aspect = (engineState != null &&
+              engineState.width > 0 &&
+              engineState.height > 0)
+          ? engineState.width / engineState.height
+          : 16 / 9;
+      final Widget? webSurface =
+          WebVideoSurface.build(aspectRatio: aspect, key: state.videoKey);
+      if (webSurface != null) return webSurface;
+    }
+
     return Image.network(
       state.currentItem!.posterUrl,
       fit: BoxFit.cover,
@@ -444,7 +458,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
       return const SizedBox.shrink();
     }
 
-    _listenMiniPlayer(state.player);
+    _listenMiniPlayer(state.engine);
     // Cambio de episodio: resetear replay/preload (sincrono en build, sin
     // setState: el build en curso ya lee los valores frescos).
     if (state.episode != _lastMiniEpisode) {
@@ -649,7 +663,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
         // Tap en el overlay alterna Play/Pause (los controles solo viven
         // mientras el mouse está encima).
         onTap: () {
-          final player = state.player;
+          final player = state.engine;
           if (player != null) {
             if (player.state.playing) player.pause();
             else player.play();
@@ -697,8 +711,8 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
                 IgnorePointer(
                   child: Center(
                     child: StreamBuilder<bool>(
-                      stream: state.player?.stream.playing,
-                      initialData: state.player?.state.playing ?? false,
+                      stream: state.engine?.streams.playing,
+                      initialData: state.engine?.state.playing ?? false,
                       builder: (context, snapshot) {
                         final playing = snapshot.data ?? false;
                         return AurisIcon(
@@ -746,8 +760,8 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
             Positioned(
               top: 4, left: 4,
               child: StreamBuilder<bool>(
-                stream: state.player?.stream.playing,
-                initialData: state.player?.state.playing ?? false,
+                stream: state.engine?.streams.playing,
+                initialData: state.engine?.state.playing ?? false,
                 builder: (context, snapshot) {
                   final playing = snapshot.data ?? false;
                   return IconButton(
@@ -759,7 +773,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
                       size: 20,
                     ),
                     onPressed: () {
-                      playing ? state.player?.pause() : state.player?.play();
+                      playing ? state.engine?.pause() : state.engine?.play();
                       _keepControlsVisible();
                     },
                   );
@@ -787,10 +801,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
 
   Widget _buildProgressBar(ActivePlayerState state) {
     return StreamBuilder<Duration>(
-      stream: state.player?.stream.position,
+      stream: state.engine?.streams.position,
       builder: (context, snapshot) {
-        final pos = snapshot.data?.inMilliseconds ?? state.player?.state.position.inMilliseconds ?? 0;
-        final dur = state.player?.state.duration.inMilliseconds ?? 1;
+        final pos = snapshot.data?.inMilliseconds ?? state.engine?.state.position.inMilliseconds ?? 0;
+        final dur = state.engine?.state.duration.inMilliseconds ?? 1;
         final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
         
         return GestureDetector(
@@ -1054,7 +1068,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
   /// Fin de video + preload en el mini (paridad con el fullscreen). El motor
   /// es compartido: estas suscripciones solo actúan en modo mini para no
   /// duplicar el autoplay/preload del player grande.
-  void _listenMiniPlayer(Player? player) {
+  void _listenMiniPlayer(AurisPlayer? player) {
     if (player == _listenedPlayer) return;
     _miniPosSub?.cancel();
     _miniCompletedSub?.cancel();
@@ -1070,7 +1084,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
     }
 
     // Umbral 90%: precargar el siguiente (una vez por episodio).
-    _miniPosSub = player.stream.position.listen((pos) {
+    _miniPosSub = player.streams.position.listen((pos) {
       if (!mounted || !_isMiniActive()) return;
       if (_showReplay) {
         final d = player.state.duration.inMilliseconds;
@@ -1102,7 +1116,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
     });
 
     // Fin: auto-avanzar si hay siguiente, si no mostrar Repetir.
-    _miniCompletedSub = player.stream.completed.listen((completed) {
+    _miniCompletedSub = player.streams.completed.listen((completed) {
       if (!mounted || !completed || !_isMiniActive()) return;
       try {
         final st = ref.read(activePlayerProvider);
@@ -1194,10 +1208,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> with SingleTicker
 
   Widget _buildTimeDisplay(ActivePlayerState state) {
     return StreamBuilder<Duration>(
-      stream: state.player?.stream.position,
+      stream: state.engine?.streams.position,
       builder: (context, snapshot) {
         final pos = snapshot.data ?? Duration.zero;
-        final dur = state.player?.state.duration ?? Duration.zero;
+        final dur = state.engine?.state.duration ?? Duration.zero;
         return Text(
           '${_formatDuration(pos)} / ${_formatDuration(dur)}',
           style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, decoration: TextDecoration.none, shadows: const [Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1))]),

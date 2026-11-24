@@ -352,6 +352,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (prev != next && prev != null && _scrollController.hasClients) {
         _scrollController.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
       }
+      // Live: el catálogo de lacancha solo se refresca si caducó (TTL 90 s) al
+      // abrir la pestaña, en vez de quedarse congelado toda la sesión.
+      if (next == 'live') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ref.read(liveCatalogProvider.notifier).ensureFresh();
+        });
+      }
     });
     final isMobile = ResponsiveUtils.isMobile(context);
     final width = MediaQuery.of(context).size.width;
@@ -376,7 +383,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       backgroundColor: const Color(0xFF000000), // Senior Recomienda: Rich Black para evitar OLED Smearing
       body: Stack(
         children: [
-          CustomScrollView(
+          RefreshIndicator(
+            color: const Color(0xFFE50914),
+            onRefresh: () => ref.read(liveCatalogProvider.notifier).refresh(),
+            // Solo la pestaña Live tiene algo que refrescar con el gesto.
+            notificationPredicate: (_) => currentCategory == 'live',
+            child: CustomScrollView(
             key: const ValueKey('home_scrollable'),
             controller: _scrollController,
             cacheExtent: 1000,
@@ -398,24 +410,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     currentCategory: currentCategory,
                     onPlay: (item) => _openDetails(context, item, currentCategory),
                     onDetails: (item) => _openDetails(context, item, currentCategory),
-                    onTrailer: (item) async {
+                    onTrailer: (item) {
                       if (item.trailerKey == null || item.trailerKey!.isEmpty) return;
-                      // El embed reproduce `<video>`/HLS: se resuelve el stream
-                      // directo de YouTube en vez de abrir su iframe.
+                      // El tráiler se reproduce con el iframe de YouTube: no se
+                      // extrae el stream, así no dependemos de InnerTube.
                       final videoId =
                           YoutubeResolver.extractVideoId(item.trailerKey!);
-                      final directUrl = videoId == null
-                          ? null
-                          : await YoutubeResolver.getDirectStreamUrl(videoId);
-                      if (!context.mounted) return;
-                      if (directUrl == null || directUrl.isEmpty) {
-                        debugPrint('[Home] No se pudo resolver el tráiler ${item.trailerKey}');
+                      if (videoId == null || videoId.isEmpty) {
+                        debugPrint('[Home] Tráiler de YouTube inválido: ${item.trailerKey}');
                         return;
                       }
+                      final trailerUrl = 'https://www.youtube.com/watch?v=$videoId';
                       final posterParam = '&posterUrl=${Uri.encodeComponent(item.posterUrl ?? '')}&bannerUrl=${Uri.encodeComponent(item.bannerUrl ?? '')}';
                       final uri = '/watch/${Uri.encodeComponent(item.title)}'
                           '?source=YouTube'
-                          '&url=${Uri.encodeComponent(directUrl)}'
+                          '&url=${Uri.encodeComponent(trailerUrl)}'
                           '&episode=Trailer'
                           '&serverName=YouTube'
                           '&title=${Uri.encodeComponent(item.title)}'
@@ -439,6 +448,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
 
               const SliverToBoxAdapter(child: SizedBox(height: 16)), // Senior: Reducido para inmediatez visual en tablets
+
+              // Live: aviso cuando el catálogo llega vacío por red, bloqueo de
+              // DNS del ISP o cambio de HTML en lacancha.
+              if (currentCategory == 'live')
+                const SliverToBoxAdapter(child: LiveCatalogNotice()),
 
               // 2. Contenido dinámico con Server-Driven UI Lite
               if (currentCategory == 'inicio') 
@@ -522,7 +536,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               
               SliverToBoxAdapter(child: SizedBox(height: context.useMobileLayout ? 18 : 32)), // Senior: Espaciado final adaptativo (18/32)
             ],
-          ),
+          )),
           
           // La navegación flota sobre el contenido (Fija en la parte superior con ValueListenableBuilder para evitar re-renders de HomeScreen)
           ValueListenableBuilder<bool>(

@@ -1,9 +1,19 @@
-import 'dart:async';
+import 'package:auris_core/auris_core.dart';
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
+/// Tráiler de YouTube en TV.
+///
+/// Antes montaba aquí su propio WebView cargando `youtube.com/embed` con
+/// `origin=https://www.youtube.com`: el origen no coincidía con el de la página
+/// y YouTube respondía error 152 ("vídeo no disponible"), además de no aplicar
+/// `setMediaPlaybackRequiresUserGesture(false)` ni escuchar `onReady`/`onEnded`
+/// reales. Ahora delega en `YoutubeIframeView` (auris_core), el mismo widget que
+/// dejó funcionando los tráilers en móvil: HTML propio con
+/// `host: youtube-nocookie`, bridge `YtBridge` para `ready`/`ended` y arranque
+/// sin gesto.
 class YouTubeTrailerPlayerController extends ChangeNotifier {
-  WebViewController? _webViewController;
+  final YoutubeIframeController _player = YoutubeIframeController();
+
   bool _isReady = false;
   bool _isMuted = true;
   bool _isPlaying = false;
@@ -12,55 +22,9 @@ class YouTubeTrailerPlayerController extends ChangeNotifier {
   bool get isMuted => _isMuted;
   bool get isPlaying => _isPlaying;
 
-  void attach(WebViewController controller) {
-    _webViewController = controller;
-  }
-
-  void detach() {
-    _webViewController = null;
-    _isReady = false;
-    _isPlaying = false;
-  }
-
-  Future<void> playVideo() async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.playVideo();');
-    _isPlaying = true;
-    notifyListeners();
-  }
-
-  Future<void> pauseVideo() async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.pauseVideo();');
-    _isPlaying = false;
-    notifyListeners();
-  }
-
-  Future<void> mute() async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.mute();');
-    _isMuted = true;
-    notifyListeners();
-  }
-
-  Future<void> unmute() async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.unMute();');
-    _isMuted = false;
-    notifyListeners();
-  }
-
-  Future<void> setVolume(int volume) async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.setVolume($volume);');
-    _isMuted = volume == 0;
-    notifyListeners();
-  }
-
-  Future<void> seekTo(int seconds) async {
-    if (_webViewController == null) return;
-    await _webViewController!.runJavaScript('if(window.ytPlayer) window.ytPlayer.seekTo($seconds, true);');
-  }
+  /// El `YoutubeIframeView` se engancha a este controlador para hablarle al
+  /// player real (`play`/`pause`/`mute`/`seekTo`).
+  YoutubeIframeController get player => _player;
 
   void markReady() {
     if (!_isReady) {
@@ -75,164 +39,85 @@ class YouTubeTrailerPlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> playVideo() async {
+    await _player.play();
+    _isPlaying = true;
+    notifyListeners();
+  }
+
+  Future<void> pauseVideo() async {
+    await _player.pause();
+    _isPlaying = false;
+    notifyListeners();
+  }
+
+  Future<void> mute() async {
+    await _player.setMuted(true);
+    _isMuted = true;
+    notifyListeners();
+  }
+
+  Future<void> unmute() async {
+    await _player.setMuted(false);
+    _isMuted = false;
+    notifyListeners();
+  }
+
+  /// La IFrame API expone volumen, pero aquí solo se usa 0/100: se resuelve con
+  /// mute para no añadir otra ruta de JS que pueda desincronizarse.
+  Future<void> setVolume(int volume) async {
+    final muted = volume <= 0;
+    await _player.setMuted(muted);
+    _isMuted = muted;
+    notifyListeners();
+  }
+
+  Future<void> seekTo(int seconds) => _player.seekTo(seconds);
+
   @override
   void dispose() {
-    _webViewController = null;
+    _player.dispose();
     super.dispose();
   }
 }
 
-class YouTubeTrailerPlayer extends StatefulWidget {
-  final YouTubeTrailerPlayerController? controller;
-  final String videoId;
-  final bool autoPlay;
-  final bool mute;
-  final double aspectRatio;
-  final void Function()? onReady;
-  final void Function()? onEnded;
-
+class YouTubeTrailerPlayer extends StatelessWidget {
   const YouTubeTrailerPlayer({
     super.key,
-    this.controller,
     required this.videoId,
+    this.controller,
     this.autoPlay = true,
     this.mute = true,
-    this.aspectRatio = 16 / 9,
     this.onReady,
     this.onEnded,
   });
 
-  @override
-  State<YouTubeTrailerPlayer> createState() => _YouTubeTrailerPlayerState();
-}
-
-class _YouTubeTrailerPlayerState extends State<YouTubeTrailerPlayer> {
-  late final WebViewController _webViewController;
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _initWebView();
-  }
-
-  @override
-  void didUpdateWidget(covariant YouTubeTrailerPlayer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.videoId != widget.videoId) {
-      _loadVideo(widget.videoId);
-    }
-  }
-
-  void _initWebView() {
-    _webViewController = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Colors.black)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (_) {
-            if (mounted) setState(() => _isLoading = true);
-          },
-          onPageFinished: (_) {
-            if (mounted) {
-              setState(() => _isLoading = false);
-              _initYouTubePlayer();
-            }
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(_buildEmbedUrl(widget.videoId)));
-  }
-
-  void _loadVideo(String videoId) {
-    widget.controller?.reset();
-    _isLoading = true;
-    _webViewController.loadRequest(Uri.parse(_buildEmbedUrl(videoId)));
-  }
-
-  String _buildEmbedUrl(String videoId) {
-    final params = <String, String>{
-      'autoplay': widget.autoPlay ? '1' : '0',
-      'mute': widget.mute ? '1' : '0',
-      'controls': '0',
-      'modestbranding': '1',
-      'rel': '0',
-      'showinfo': '0',
-      'iv_load_policy': '3',
-      'playsinline': '1',
-      'enablejsapi': '1',
-      'origin': 'https://www.youtube.com',
-    };
-    final query = params.entries.map((e) => '${e.key}=${e.value}').join('&');
-    return 'https://www.youtube.com/embed/$videoId?$query';
-  }
-
-  void _initYouTubePlayer() {
-    const js = '''
-      var tag = document.createElement('script');
-      tag.src = "https://www.youtube.com/iframe_api";
-      var firstScriptTag = document.getElementsByTagName('script')[0];
-      firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-
-      window.ytPlayer = null;
-
-      function onYouTubeIframeAPIReady() {
-        window.ytPlayer = new YT.Player('ytplayer', {
-          events: {
-            'onReady': function(event) {
-              event.target.playVideo();
-              window.dispatchEvent(new CustomEvent('yt_ready'));
-            },
-            'onStateChange': function(event) {
-              if (event.data === 0) {
-                window.dispatchEvent(new CustomEvent('yt_ended'));
-              }
-            }
-          }
-        });
-      }
-    ''';
-    _webViewController.runJavaScript(js);
-
-    widget.controller?.attach(_webViewController);
-
-    Future.delayed(const Duration(milliseconds: 800), () {
-      if (mounted) {
-        widget.controller?.markReady();
-        widget.onReady?.call();
-      }
-    });
-  }
+  final YouTubeTrailerPlayerController? controller;
+  final String videoId;
+  final bool autoPlay;
+  final bool mute;
+  final VoidCallback? onReady;
+  final VoidCallback? onEnded;
 
   @override
   Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: widget.aspectRatio,
-      child: Stack(
-        children: [
-          if (_isLoading)
-            const Center(
-              child: CircularProgressIndicator(color: Colors.red, strokeWidth: 2),
-            ),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 300),
-            opacity: _isLoading ? 0.0 : 1.0,
-            child: IgnorePointer(
-              ignoring: _isLoading,
-              child: HtmlElementView(viewType: 'youtube-$runtimeType-${widget.videoId}'),
-            ),
-          ),
-          WebViewWidget(controller: _webViewController),
-        ],
-      ),
+    return YoutubeIframeView(
+      videoId: videoId,
+      controller: controller?.player,
+      autoplay: autoPlay,
+      muted: mute,
+      // El tráiler es fondo de la ficha: sin controles, a sangre y sin la barra
+      // de título de YouTube.
+      showControls: false,
+      cover: true,
+      hideChrome: true,
+      onReady: () {
+        controller?.markReady();
+        onReady?.call();
+      },
+      onEnded: () {
+        onEnded?.call();
+      },
     );
-  }
-
-  @override
-  void dispose() {
-    widget.controller?.detach();
-    _webViewController.clearLocalStorage();
-    _webViewController.clearCache();
-    super.dispose();
   }
 }

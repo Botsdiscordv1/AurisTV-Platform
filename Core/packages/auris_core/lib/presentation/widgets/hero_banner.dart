@@ -16,6 +16,7 @@ import '../../core/utils/youtube_resolver.dart';
 
 import '../../auris_core.dart';
 import 'nav_arrow.dart';
+import 'youtube_iframe_view.dart';
 
 final activeHeroIndexProvider = StateProvider.family<int, String>((ref, category) => 0);
 
@@ -65,6 +66,7 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
   final FocusNode _nextButtonFocusNode = FocusNode();
 
   yt.YoutubePlayerController? _ytController;
+  YoutubeIframeController? _iframeController;
   StreamSubscription? _ytSubscription;
 
   Player? _nativePlayer;
@@ -247,15 +249,14 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
 
   void _startCycle({Duration delay = const Duration(seconds: 2)}) {
     if (!_isAppActive || !mounted) return;
-    setState(() { _showTrailerLayer = false; _videoReady = false; });
-    
-    if (!mounted) return;
-    final settings = ref.read(settingsProvider);
-    if (!settings.autoPlayTrailers) { _disposeController(); return; }
+    _hideTrailerLayer();
 
     if (!mounted) return;
-    final bool isMobile = context.isMobile;
-    if (isMobile) { _disposeController(); return; }
+    final settings = ref.read(settingsProvider);
+    if (!settings.autoPlayTrailers) return;
+
+    if (!mounted) return;
+    if (context.isMobile) return;
 
     final cat = widget.currentCategory.toLowerCase();
     final bool allowAutoplay = cat == 'inicio' || cat == 'animes' || cat == 'películas' || cat == 'series' || cat == 'kdrama' || cat == 'kdramas';
@@ -270,6 +271,13 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
 
   void _stopCycle() {
     _delayTimer?.cancel();
+    _hideTrailerLayer();
+  }
+
+  /// Cierra la capa del tráiler y libera el player. El ciclo del hero
+  /// (`_autoPlayTimer`) no se toca a propósito: en el siguiente tick vuelve a
+  /// rotar solo.
+  void _hideTrailerLayer() {
     _disposeController();
     if (_isDisposing) {
       _showTrailerLayer = false;
@@ -281,20 +289,84 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
     }
   }
 
+  /// Único punto de audio del hero: iframe (Android), player del paquete (Web)
+  /// y media_kit (nativo) reaccionan igual al botón de silenciar.
+  void _applyMuted(bool muted) {
+    ref.read(heroBannerMutedProvider.notifier).state = muted;
+    _iframeController?.setMuted(muted);
+    final web = _ytController;
+    if (web != null) {
+      if (muted) {
+        web.mute();
+      } else {
+        web.unMute();
+      }
+    }
+    _nativePlayer?.setVolume(muted ? 0.0 : 100.0);
+  }
+
+  /// Botón de audio compartido por la barra del hero y el overlay de móvil.
+  Widget _buildMuteButton({FocusNode? focusNode}) {
+    return Consumer(builder: (context, ref, _) {
+      final isMuted = ref.watch(heroBannerMutedProvider);
+      return _NetflixHeroIconButton(
+        focusNode: focusNode,
+        icon: isMuted ? AurisIcons.volumeMute : AurisIcons.volumeUp,
+        label: isMuted ? 'Activar audio' : 'Silenciar',
+        onPressed: () => _applyMuted(!isMuted),
+      );
+    });
+  }
+
+  /// El tráiler del hero se reproduce dentro del iframe de YouTube en Web y en
+  /// Android: no se extrae el stream, así no dependemos de `YoutubeResolver` ni
+  /// de los clientes de InnerTube (poToken / SABR).
+  bool get _useIframeTrailer =>
+      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
+
+  /// Móvil/escritorio con WebView propio: el iframe se monta en
+  /// `YoutubeIframeView`. En Web lo monta el paquete.
+  bool get _useWebViewTrailer => !kIsWeb && _useIframeTrailer;
+
   void _initController() async {
     final key = _currentBackgroundItem.trailerKey;
     if (key == null || key.isEmpty) return;
 
     _disposeController();
 
-    if (kIsWeb) {
+    // Android: el iframe se monta en un WebView propio (`YoutubeIframeView`).
+    // El player del paquete deja el contenedor de su HTML a cero, así que en el
+    // hero el iframe se quedaba con su tamaño por defecto y no se veía nada.
+    if (_useWebViewTrailer) {
+      _iframeController = YoutubeIframeController();
+      if (mounted) {
+        setState(() {
+          _showTrailerLayer = true;
+          _videoReady = false;
+        });
+      }
+      return;
+    }
+
+    if (_useIframeTrailer) {
       final ctrl = yt.YoutubePlayerController(
         params: yt.YoutubePlayerParams(
           showControls: false, showFullscreenButton: false, mute: ref.read(heroBannerMutedProvider),
           loop: false, showVideoAnnotations: false, playsInline: true, strictRelatedVideos: true, enableKeyboard: false,
           enableCaption: false,
           captionLanguage: '',
-          userAgent: 'Mozilla/5.0 (Android 13; Mobile; rv:125.0) Gecko/125.0 Firefox/125.0',
+          // En 5.x `origin` es a la vez el origen de la página y el host del
+          // iframe. El default `https://www.youtube.com` hace que YouTube crea
+          // que el embedder es YouTube y responde 152 ("vídeo no disponible");
+          // con youtube-nocookie el referer es válido y reproduce. En Web el
+          // paquete ignora este valor y usa el origen real del sitio.
+          origin: kIsWeb ? null : 'https://www.youtube-nocookie.com',
+          // En Web el UA de Firefox Android fuerza el embed móvil; en el WebView
+          // de Android un UA Chrome Android evita que YouTube lo trate como
+          // navegador no soportado por el sufijo "wv".
+          userAgent: kIsWeb
+              ? 'Mozilla/5.0 (Android 13; Mobile; rv:125.0) Gecko/125.0 Firefox/125.0'
+              : 'Mozilla/5.0 (Linux; Android 13; SM-A127M) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
         ),
       );
       ctrl.loadVideoById(videoId: key);
@@ -336,6 +408,11 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
         });
       }
     } else {
+      // Blinda la rama nativa: en Web no se llama a `MediaKit.ensureInitialized()`
+      // (el motor es Shaka), así que crear aquí un `Player` de media_kit rompería.
+      // Hoy Web ya entra por el iframe de YouTube, pero el guard evita que un
+      // cambio futuro en `_useIframeTrailer` reviente el hero.
+      if (kIsWeb || AurisPlayerFactory.hasCustomEngine) return;
       final directUrl = await YoutubeResolver.getDirectStreamUrl(key);
       if (directUrl == null || !mounted) return;
 
@@ -415,6 +492,9 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
     _ytSubscription = null;
     _ytController?.close();
     _ytController = null;
+
+    _iframeController?.dispose();
+    _iframeController = null;
 
     _nativeSubscription?.cancel();
     _nativeSubscription = null;
@@ -521,7 +601,26 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
         clipBehavior: Clip.none,
         children: [
           _buildBackgroundLayer(bgItem),
+          // En móvil el tráiler también se reproduce dentro del hero: sin esta
+          // capa el botón solo cambiaba el icono y el vídeo nunca se montaba.
+          if ((_ytController != null ||
+                  _iframeController != null ||
+                  _nativeVideoController != null) &&
+              _showTrailerLayer)
+            // En vertical el 16:9 no cabe en el hero (2:3): el vídeo se escala
+            // hasta cubrirlo en vez de quedar en una banda con poster arriba
+            // y abajo.
+            _buildTrailerLayer(screenWidth, fill: _iframeController != null),
           _buildMobileGradients(), 
+          // El botón de audio va sobre el vídeo: en vertical la fila de botones
+          // ya ocupa todo el ancho y el icono quedaba fuera de pantalla.
+          if (_showTrailerLayer &&
+              (_iframeController != null || _ytController != null))
+            Positioned(
+              top: 8,
+              right: 8,
+              child: _buildMuteButton(),
+            ),
           Positioned(
             left: 16, right: 0, bottom: 35,
             child: contentItem != null 
@@ -538,6 +637,7 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
     final double horizontalPadding = ResponsiveUtils.horizontalPadding(context);
     final bgItem = _currentBackgroundItem;
     final contentItem = _currentContentItem;
+
 
     return Padding(
       padding: EdgeInsets.fromLTRB(horizontalPadding, 8, horizontalPadding, 16),
@@ -556,9 +656,10 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
               clipBehavior: Clip.none,
               children: [
                 _buildBackgroundLayer(bgItem),
-                if (_ytController != null && _showTrailerLayer)
-                  _buildTrailerLayer(screenWidth),
-                if (_nativeVideoController != null && _showTrailerLayer)
+                if ((_ytController != null ||
+                        _iframeController != null ||
+                        _nativeVideoController != null) &&
+                    _showTrailerLayer)
                   _buildTrailerLayer(screenWidth),
                 _buildCinematicGradients(),
                 Positioned(
@@ -636,17 +737,32 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
     );
   }
 
-  Widget _buildTrailerLayer(double screenWidth) {
+  Widget _buildTrailerLayer(double screenWidth, {bool fill = false}) {
     final double height = MediaQuery.of(context).size.width / 2.1;
     final double playerHeight = height * 1.65; 
     final double playerWidth = playerHeight * (16 / 9);
 
     Widget playerWidget;
-    if (kIsWeb) {
+    if (_ytController != null) {
       playerWidget = yt.YoutubePlayer(
         key: ValueKey('yt_${_currentBackgroundItem.trailerKey}'),
         controller: _ytController!,
         aspectRatio: 16 / 9,
+      );
+    } else if (_iframeController != null) {
+      playerWidget = YoutubeIframeView(
+        key: ValueKey('yt_iframe_${_currentBackgroundItem.trailerKey}'),
+        videoId: _currentBackgroundItem.trailerKey ?? '',
+        controller: _iframeController,
+        autoplay: true,
+        muted: ref.read(heroBannerMutedProvider),
+        showControls: false,
+        cover: fill,
+        hideChrome: true,
+        onReady: () {
+          if (mounted) setState(() => _videoReady = true);
+        },
+        onEnded: _hideTrailerLayer,
       );
     } else {
       playerWidget = Video(
@@ -657,39 +773,52 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
       );
     }
 
-    return Positioned(
-      top: 0, bottom: 0, right: 0,
-      width: screenWidth * 0.8,
-      child: AnimatedOpacity(
-        opacity: _videoReady ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 800),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            IgnorePointer(
-              ignoring: true,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.center,
-                  minWidth: playerWidth,
-                  maxWidth: playerWidth,
-                  minHeight: playerHeight,
-                  maxHeight: playerHeight,
-                  child: playerWidget,
-                ),
+    // La platform view del WebView no se pinta (ni carga la página) si el
+    // `AnimatedOpacity` está en 0, así que el iframe se monta visible desde el
+    // principio: se ve negro un instante y el vídeo aparece al recibir `ready`.
+    final bool isIframeLayer = _iframeController != null;
+
+    final Widget layer = AnimatedOpacity(
+      opacity: (isIframeLayer || _videoReady) ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 800),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            ignoring: true,
+            child: ClipRect(
+              // El iframe con `cover` ya se autoescala al hueco; el resto de
+              // players se agrandan a mano para tapar el recorte del hero.
+              child: fill
+                  ? playerWidget
+                  : OverflowBox(
+                      alignment: Alignment.center,
+                      minWidth: playerWidth,
+                      maxWidth: playerWidth,
+                      minHeight: playerHeight,
+                      maxHeight: playerHeight,
+                      child: playerWidget,
+                    ),
+            ),
+          ),
+          if (_useIframeTrailer && _videoReady && _showTrailerLayer)
+            Positioned.fill(
+              child: PointerInterceptor(
+                intercepting: true,
+                child: Container(color: Colors.transparent),
               ),
             ),
-            if (kIsWeb && _videoReady && _showTrailerLayer)
-              Positioned.fill(
-                child: PointerInterceptor(
-                  intercepting: true,
-                  child: Container(color: Colors.transparent),
-                ),
-              ),
-          ],
-        ),
+        ],
       ),
     );
+
+    return fill
+        ? Positioned.fill(child: layer)
+        : Positioned(
+            top: 0, bottom: 0, right: 0,
+            width: screenWidth * 0.8,
+            child: layer,
+          );
   }
 
   Widget _buildMobileGradients() {
@@ -1151,16 +1280,16 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
                 const SizedBox(width: 10),
                 _NetflixHeroButton(
                   focusNode: _trailerButtonFocusNode,
-                  icon: (kIsWeb && _showTrailerLayer) ? AurisIcons.close : AurisIcons.trailer,
+                  icon: (_useIframeTrailer && _showTrailerLayer) ? AurisIcons.close : AurisIcons.trailer,
                   label: 'Tráiler',
                   isLoading: _isTrailerLoading,
                   onPressed: () async {
                     if (_isTrailerLoading) return;
-                    if (kIsWeb && _showTrailerLayer) {
+                    if (_useIframeTrailer && _showTrailerLayer) {
                       _stopCycle();
                       return;
                     }
-                    if (kIsWeb) {
+                    if (_useIframeTrailer) {
                       _initController();
                     } else {
                       setState(() => _isTrailerLoading = true);
@@ -1174,17 +1303,11 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
                   },
                 ),
               ],
-              if (_showTrailerLayer && _videoReady) ...[
+              // En móvil el audio va en el overlay del vídeo (la fila no cabe);
+              // aquí solo se pinta en el layout cinemático.
+              if (_showTrailerLayer && !context.useMobileLayout) ...[
                 const SizedBox(width: 10),
-                Consumer(builder: (context, ref, _) {
-                  final isMuted = ref.watch(heroBannerMutedProvider);
-                  return _NetflixHeroIconButton(
-                    focusNode: _muteButtonFocusNode,
-                    icon: isMuted ? AurisIcons.volumeMute : AurisIcons.volumeUp,
-                    label: isMuted ? 'Activar audio' : 'Silenciar',
-                    onPressed: () => ref.read(heroBannerMutedProvider.notifier).state = !isMuted,
-                  );
-                }),
+                _buildMuteButton(focusNode: _muteButtonFocusNode),
               ],
               if (!context.useMobileLayout && widget.items.length > 1) ...[
                 const SizedBox(width: 10),

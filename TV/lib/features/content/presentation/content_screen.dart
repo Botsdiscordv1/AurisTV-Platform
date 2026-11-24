@@ -748,7 +748,6 @@ class _ContentHeaderState extends ConsumerState<_ContentHeader> {
                                         videoId: _lastTrailerKey!,
                                         autoPlay: true,
                                         mute: true,
-                                        aspectRatio: 16 / 9,
                                       ),
                                     ),
                                   ),

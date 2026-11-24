@@ -15,6 +15,7 @@ import '../../../player/presentation/widgets/player_option_sheets.dart';
 import '../../../player/exo/auris_exo_player.dart' as mobile_exo;
 import '../../../player/exo/exo_video_surface.dart';
 import '../../../player/exo/playback_handoff.dart';
+import 'youtube_trailer_player.dart';
 
 class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   const MobileEmbeddedPlayer({
@@ -48,6 +49,8 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
     this.onServerSelected,
     this.isLive = false,
     this.initialHeaders,
+    this.liveVariants = const <QualityOption>[],
+    this.liveCanSeek = false,
   });
 
   final String contentId;
@@ -102,6 +105,14 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
   /// un evento lacancha). Se suman a las que devuelve el extractor.
   final Map<String, String>? initialHeaders;
 
+  /// Variantes del manifiesto maestro del directo, ya extraídas por el
+  /// resolvedor de eventos Live. Alimentan el menú de calidad.
+  final List<QualityOption> liveVariants;
+
+  /// El directo guarda segmentos detrás del borde en vivo (DVR): solo entonces
+  /// se muestra timeline y se permite retroceder.
+  final bool liveCanSeek;
+
   @override
   ConsumerState<MobileEmbeddedPlayer> createState() =>
       _MobileEmbeddedPlayerState();
@@ -144,6 +155,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
   bool _isSeeking = false;
   bool _isTimelineTouched = false;
+  bool _showEpisodeCardsRow = false;
   Timer? _seekTimeoutTimer;
 
   int _sleepTimerMinutes = 0;
@@ -176,12 +188,23 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   /// episodios cargada async). Se usa al guardar el historial.
   String? _resolvedEpTitle;
 
+  /// Tráiler de YouTube: se monta el iframe oficial en vez de extraer stream.
+  /// El detalle navega con `source=YouTube` y la URL `watch?v=<id>`.
+  String? get _youtubeTrailerId {
+    final String url = widget.sourceUrl;
+    final bool isYoutube = widget.source.toLowerCase() == 'youtube' ||
+        url.contains('youtube.com/') ||
+        url.contains('youtu.be/');
+    if (!isYoutube) return null;
+    return YoutubeResolver.extractVideoId(url);
+  }
+
   @override
   void initState() {
     super.initState();
     _resolvedEpTitle = widget.episodeTitle;
     debugPrint('[PlayerEngine] MobileEmbeddedPlayer (Miniplayer) initializing with engine: ${mobile_exo.ExoPlayerConfig.useExoPlayer ? "exo (Media3)" : "media_kit (MPV)"}');
-    if (mobile_exo.ExoPlayerConfig.useExoPlayer) {
+    if (_youtubeTrailerId == null && mobile_exo.ExoPlayerConfig.useExoPlayer) {
       // Vuelta de PiP: el motor que quedó en la cesión sigue sonando (el watch
       // se remontó, pero el engine nativo es el mismo). Se readopta en vez de
       // crear otro y reabrir el stream: sin recarga ni doble audio.
@@ -209,7 +232,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      // El tráiler de YouTube no usa el motor nativo ni la sesión global.
+      if (!mounted || _youtubeTrailerId != null) return;
       final active = ref.read(activePlayerProvider);
       if (!mobile_exo.ExoPlayerConfig.useExoPlayer) {
         ref.read(activePlayerProvider.notifier).initPlayerIfNeeded();
@@ -468,6 +492,77 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     widget.onExpand?.call();
   }
 
+  /// Vuelve al último segmento del directo (borde en vivo). Solo tiene sentido
+  /// cuando la playlist guarda segmentos detrás (DVR).
+  void _goToLiveEdge() {
+    if (!widget.isLive || !widget.liveCanSeek) return;
+    final active = ref.read(activePlayerProvider);
+    Duration? target;
+    if (_duration > const Duration(seconds: 3)) {
+      target = _duration - const Duration(seconds: 1);
+    } else if (_bufferedDuration > Duration.zero) {
+      target = _bufferedDuration;
+    }
+    if (target == null) return;
+    _performSeek(active, target);
+  }
+
+  /// Cápsula LIVE del directo. Es un botón solo si se puede retroceder; si el
+  /// directo vive en el borde, es un indicador estático (no hay "último
+  /// segmento" al que volver).
+  Widget _buildLiveCapsule() {
+    final Widget content = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.30),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.12),
+          width: 0.5,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              color: Color(0xFFE53935),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            'EN VIVO',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              shadows: [
+                Shadow(offset: Offset(0, 0), blurRadius: 2, color: Colors.black54),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: widget.liveCanSeek
+            ? InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: _goToLiveEdge,
+                child: content,
+              )
+            : content,
+      ),
+    );
+  }
+
   void _startHideTimer() {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(const Duration(seconds: 3), () {
@@ -569,6 +664,10 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   }
 
   List<QualityOption> get _currentQualities {
+    // Live: las variantes que el resolvedor extrajo del manifiesto maestro.
+    if (widget.isLive && widget.liveVariants.isNotEmpty) {
+      return widget.liveVariants;
+    }
     final active = ref.read(activePlayerProvider);
     final tracks = active.availableTracks;
     if (tracks.isEmpty) return const <QualityOption>[];
@@ -601,7 +700,11 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                     : q.key,
                 icon: AurisIcons.hd,
                 isCurrent: _currentQualityLabel == q.key,
-                onTap: () => _applyQualityStream(q.url, q.headers, q.key),
+                onTap: () => _applyQualityStream(
+                  q.url,
+                  q.headers.isNotEmpty ? q.headers : _lastOpenedHeaders,
+                  q.key,
+                ),
               ))
           .toList(),
     );
@@ -624,7 +727,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       unawaited(exo.open(
         url,
         headers: headers,
-        startAt: exo.state.position,
+        // En Live la posición del DVR no se traslada entre calidades: se
+        // reabre en el borde en vivo.
+        startAt: widget.isLive ? Duration.zero : exo.state.position,
         autoplay: true,
       ));
       // Reaplica volumen/boost por si el motor se recreó al reabrir.
@@ -633,7 +738,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     }
     final player = ref.read(activePlayerProvider).player;
     if (player == null) return;
-    final pos = player.state.position;
+    final pos = widget.isLive ? Duration.zero : player.state.position;
     unawaited(() async {
       await player.open(Media(url, httpHeaders: headers));
       if (pos > Duration.zero) await player.seek(pos);
@@ -714,6 +819,26 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                 icon: AurisIcons.server,
                 isCurrent: name == current,
                 onTap: () => widget.onServerSelected?.call(servers[name]!),
+              ))
+          .toList(),
+    );
+  }
+
+  void _openLanguageSheet() {
+    final active = ref.read(activePlayerProvider);
+    final tracks = active.availableTracks;
+    if (tracks.isEmpty) return;
+
+    PlayerSheets.show(
+      context,
+      title: 'Idioma / Streams SSE',
+      options: tracks
+          .map((t) => PlayerSheetOption(
+                title: t.label.isNotEmpty ? t.label : widget.source,
+                subtitle: t.quality.isNotEmpty ? 'Versión: ${t.quality.toUpperCase()}' : 'Stream directo',
+                icon: AurisIcons.language,
+                isCurrent: t.url == _lastOpenedUrl || t.url == widget.sourceUrl,
+                onTap: () => _applyQualityStream(t.url, t.headers, t.quality.isNotEmpty ? t.quality : 'auto'),
               ))
           .toList(),
     );
@@ -893,10 +1018,20 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
 
 
-  String _formatDuration(Duration d) {
-    final int minutes = d.inMinutes;
+  String _formatDuration(Duration d, {bool includeHours = false}) {
+    final int hours = d.inHours;
+    final int minutes = d.inMinutes % 60;
     final int seconds = d.inSeconds % 60;
-    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    if (includeHours || hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    } else {
+      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+  }
+
+  String get _formattedTimeString {
+    final bool showHours = _duration.inHours > 0;
+    return '${_formatDuration(_position, includeHours: showHours)} / ${_formatDuration(_duration, includeHours: showHours)}';
   }
 
   void _rewind10() {
@@ -935,6 +1070,13 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
   void _showSettingsSheet() {
     final String currentSpeedLabel = '${_engineRate}x';
+    final activePlayer = ref.read(activePlayerProvider);
+    final currentTrack = activePlayer.availableTracks.where(
+      (t) => t.url == _lastOpenedUrl || t.url == widget.sourceUrl,
+    ).firstOrNull;
+    final String trailingLang = currentTrack != null
+        ? '${currentTrack.label.isNotEmpty ? currentTrack.label : widget.source}${currentTrack.quality.isNotEmpty ? ' - ${currentTrack.quality.toUpperCase()}' : ''}'
+        : (widget.source.isNotEmpty ? widget.source : 'Automático');
 
     showModalBottomSheet(
       context: context,
@@ -984,7 +1126,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                           ),
                           const SizedBox(height: 10),
 
-                          // 1. Velocidad de Reproducción (YouTube Speed Icon)
+                          // 1. Velocidad de Reproducción (YouTube Speed Icon).
+                          // En Live no se ofrece cambiar la velocidad.
+                          if (!widget.isLive)
                           ListTile(
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             leading: AurisIcon(AurisIcons.playbackSpeed, color: Colors.white, size: 22),
@@ -1015,17 +1159,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                               onTap: _openQualitySheet,
                             ),
 
-                          // Pistas del motor nativo (solo exo las expone).
-                          if (_isExoEngine &&
-                              (_exoPlayer?.state.audioTracks.isNotEmpty ?? false))
-                            _settingsTile(
-                              bottomSheetContext,
-                              icon: AurisIcons.volumeHigh,
-                              title: 'Audio',
-                              trailing: _exoPlayer?.state.selectedAudio?.displayLabel ??
-                                  'Auto',
-                              onTap: _openAudioSheet,
-                            ),
+
                           if (_isExoEngine &&
                               (_exoPlayer?.state.subtitleTracks.isNotEmpty ?? false))
                             _settingsTile(
@@ -1035,6 +1169,16 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                               trailing: _exoPlayer?.state.selectedSubtitle?.displayLabel ??
                                   'Desactivados',
                               onTap: _openSubtitleSheet,
+                            ),
+
+                          // Idioma / Tracks streams de WebWatch SSE con quality (ej. SUB-ES, LAT, etc.)
+                          if (activePlayer.availableTracks.isNotEmpty)
+                            _settingsTile(
+                              bottomSheetContext,
+                              icon: AurisIcons.language,
+                              title: 'Idioma',
+                              trailing: trailingLang,
+                              onTap: _openLanguageSheet,
                             ),
 
                           // Servidores y episodios: la sesión ya los tiene cargados.
@@ -1380,7 +1524,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         }
       },
       onLongPressStart: (_) {
-        if (isInitialLoading) return;
+        // En Live no se ofrece el 2X al mantener pulsado.
+        if (isInitialLoading || widget.isLive) return;
         final mpvPlayer = ref.read(activePlayerProvider).player;
         if (!_isExoEngine && mpvPlayer == null) return;
 
@@ -1512,8 +1657,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
               child: CircularProgressIndicator(color: AurisPalette.brand),
             ),
 
-          // 2. Cápsula Indicadora de Velocidad 2X al mantener pulsado
-          if (_isLongPressSpeedActive)
+          // 2. Cápsula Indicadora de Velocidad 2X al mantener pulsado (no en Live)
+          if (_isLongPressSpeedActive && !widget.isLive)
             Positioned(
               top: 14,
               left: 0,
@@ -1527,7 +1672,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
           // 3. Overlay de Controles (Disponible cuando el primer frame ya cargó)
           AnimatedOpacity(
-            opacity: (_showControls && !isInitialLoading) ? 1.0 : 0.0,
+            opacity: (_showControls && !isInitialLoading && !(_showEpisodeCardsRow && widget.isFullscreen)) ? 1.0 : 0.0,
             duration: const Duration(milliseconds: 200),
             child: IgnorePointer(
               ignoring: !(_showControls && !isInitialLoading),
@@ -1699,8 +1844,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          // Cápsula "Saltar OP/ED" (adaptable: compacto en móvil, completo en tablet/fullscreen)
-                          if (!isTheme) ...[
+                          // Cápsula "Saltar OP/ED" (adaptable: compacto en móvil, completo en tablet/fullscreen).
+                          // En Live no aplica: no hay opening/ending que saltar.
+                          if (!isTheme && !widget.isLive) ...[
                             Builder(
                               builder: (context) {
                                 final bool isLargeScreen = widget.isFullscreen || MediaQuery.of(context).size.width >= 600;
@@ -1760,6 +1906,12 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             const SizedBox(width: 8),
                           ],
 
+                          // Cápsula LIVE: vuelve al último segmento del directo.
+                          if (widget.isLive) ...[
+                            _buildLiveCapsule(),
+                            const SizedBox(width: 8),
+                          ],
+
                           // Botón Circular de Pantalla Completa (YouTube Pill Frosted Glass)
                           ClipOval(
                             child: BackdropFilter(
@@ -1795,7 +1947,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       ),
                     ),
 
-                    // Barra Inferior: Slider (con márgenes en fullscreen, borde a borde en normal)
+                    // Barra Inferior: Slider (con márgenes en fullscreen, borde a borde en normal).
+                    // En Live solo si la playlist permite retroceder (DVR).
+                    if (!widget.isLive || widget.liveCanSeek)
                     Positioned(
                       left: widget.isFullscreen ? 16 : 0,
                       right: widget.isFullscreen ? 16 : 0,
@@ -1845,7 +1999,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       ),
                     ),
 
-                    // Cápsula de Duración en la esquina inferior izquierda
+                    // Cápsula de Duración en la esquina inferior izquierda.
+                    // En Live solo con DVR (si no, no hay duración que mostrar).
+                    if (!widget.isLive || widget.liveCanSeek)
                     Positioned(
                       left: widget.isFullscreen ? 16 : 12,
                       bottom: widget.isFullscreen ? 90 : 22,
@@ -1864,7 +2020,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                               ),
                             ),
                             child: Text(
-                              '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
+                              _formattedTimeString,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,
@@ -1883,8 +2039,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       ),
                     ),
 
-                    // Cápsula de Accesos Rápidos (Servidores, Idioma, Episodios) - A la izquierda en Fullscreen
-                    if (widget.isFullscreen)
+                    // Cápsula de Accesos Rápidos (Servidores, Idioma, Episodios) - A la izquierda en Fullscreen.
+                    // En Live se oculta: los accesos no aplican a un directo.
+                    if (widget.isFullscreen && !widget.isLive)
                       Positioned(
                         left: 16,
                         bottom: 12,
@@ -1924,7 +2081,11 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                                   ),
                                   const SizedBox(width: 8),
                                   InkWell(
-                                    onTap: _openEpisodesSheet,
+                                    onTap: () {
+                                      setState(() {
+                                        _showEpisodeCardsRow = !_showEpisodeCardsRow;
+                                      });
+                                    },
                                     borderRadius: BorderRadius.circular(16),
                                     child: Padding(
                                       padding: const EdgeInsets.all(4),
@@ -1941,6 +2102,208 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                 ),
               ),
             ),
+
+          // Máscara degradada oscura inferior (Fondo para los episodios al revelarse)
+          if (widget.isFullscreen)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 240,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 250),
+                opacity: _showEpisodeCardsRow ? 1.0 : 0.0,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.85)],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // Carrusel animado de episodios (Fuera del AnimatedOpacity de controles para fundido cruzado perfecto)
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            left: 0,
+            right: 0,
+            bottom: (widget.isFullscreen && _showEpisodeCardsRow) ? 60 : -230,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 250),
+              opacity: (widget.isFullscreen && _showEpisodeCardsRow) ? 1.0 : 0.0,
+              child: IgnorePointer(
+                ignoring: !(widget.isFullscreen && _showEpisodeCardsRow),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Botón superior para cerrar (chevronDown en círculo)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Center(
+                        child: InkWell(
+                          onTap: () => setState(() => _showEpisodeCardsRow = false),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.60),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.2),
+                                width: 0.5,
+                              ),
+                            ),
+                            child: Center(
+                              child: AurisIcon(AurisIcons.chevronDown, color: Colors.white, size: 16),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Lista horizontal de tarjetas con máscara horizontal en los extremos (títulos intactos abajo)
+                    SizedBox(
+                      height: 185,
+                      child: ShaderMask(
+                        shaderCallback: (Rect rect) {
+                          return const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                            stops: [0.0, 0.04, 0.96, 1.0],
+                          ).createShader(rect);
+                        },
+                        blendMode: BlendMode.dstIn,
+                        child: ListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          itemCount: (widget.episodes.isNotEmpty
+                              ? widget.episodes
+                              : ref.read(activePlayerProvider).availableEpisodes)
+                              .length,
+                          itemBuilder: (context, index) {
+                            final episodesList = widget.episodes.isNotEmpty
+                                ? widget.episodes
+                                : ref.read(activePlayerProvider).availableEpisodes;
+                            final ep = episodesList[index];
+                            final bool isCurrent = ep.number.toString() == widget.episode;
+                            final String epTitle = (ep.title != null && ep.title!.isNotEmpty)
+                                ? ep.title!
+                                : 'Episodio ${ep.number}';
+                            final String thumbUrl = ep.thumbnail ?? widget.bannerUrl ?? widget.posterUrl ?? '';
+                            final String durationStr = ep.duration ?? (ep.runtime != null ? '${ep.runtime}m' : '');
+                            final String epDate = (ep.airDate != null && ep.airDate!.isNotEmpty)
+                                ? formatDisplayDate(ep.airDate!)
+                                : '';
+
+                            return GestureDetector(
+                              onTap: () {
+                                setState(() => _showEpisodeCardsRow = false);
+                                widget.onEpisodeSelected?.call(ep);
+                              },
+                              child: Container(
+                                width: 260,
+                                margin: const EdgeInsets.only(right: 14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            if (thumbUrl.isNotEmpty)
+                                              Image.network(
+                                                thumbUrl,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => Container(color: Colors.grey[900]),
+                                              )
+                                            else
+                                              Container(color: Colors.grey[900]),
+
+                                            if (durationStr.isNotEmpty)
+                                              Positioned(
+                                                bottom: 6,
+                                                right: 6,
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.black87,
+                                                    borderRadius: BorderRadius.circular(2),
+                                                  ),
+                                                  child: Text(
+                                                    durationStr,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (isCurrent)
+                                              Positioned(
+                                                top: 6,
+                                                left: 6,
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: AurisPalette.brand,
+                                                    borderRadius: BorderRadius.circular(2),
+                                                  ),
+                                                  child: const Text(
+                                                    'Reproduciendo',
+                                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'E${ep.number} · $epTitle',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: isCurrent ? AurisPalette.brand : Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                                      ),
+                                    ),
+                                    if (epDate.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        epDate,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1995,6 +2358,18 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    final String? youtubeId = _youtubeTrailerId;
+    if (youtubeId != null) {
+      // Tráiler de YouTube: iframe oficial; el motor nativo no interviene.
+      return YoutubeTrailerPlayer(
+        videoId: youtubeId,
+        title: widget.title ?? widget.metadataTitle,
+        isFullscreen: widget.isFullscreen,
+        onExpand: widget.onExpand,
+        onBack: widget.onBack,
+      );
+    }
+
     // Extracción y resolución automática del stream HLS/MP4
     final extractAsync = ref.watch(extractStreamProvider(ExtractParams(
       url: widget.sourceUrl,
