@@ -18,7 +18,9 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import io.flutter.plugin.common.BinaryMessenger
@@ -57,6 +59,13 @@ class ExoPlayerEngine(
     /** Sesión de audio propia para enganchar el boost (LoudnessEnhancer). */
     private var audioSessionId = 0
     private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    /**
+     * Ritmo del tick de estado. Con los controles en pantalla la posición se
+     * mueve a 4 Hz; ocultos, nada visible depende de ella y 1 Hz basta (mitad
+     * de puente Kotlin→Dart y de repintados del timeline).
+     */
+    private var tickMs: Int = TICK_MS
 
     private var videoWidth = 0
     private var videoHeight = 0
@@ -106,9 +115,32 @@ class ExoPlayerEngine(
             .setBackBuffer(30_000, true)
             .build()
 
+        // Calor: techo de decodificación. El catálogo llega como mucho a
+        // 1080p, así que el techo es el lado largo del panel (nunca menos de
+        // 1280) y no decodificamos 4K para que la GPU lo reduzca después.
+        // Se usa el lado **largo** en ancho y alto: un clip vertical
+        // (1080×1920) también pasa el techo, y uno apaisado de 1080p idem.
+        // Si el usuario elige una variante concreta en el menú de calidad, esa
+        // URL llega como media playlist de un solo formato y `exceedVideoConstraintsIfNecessary`
+        // (por defecto) la reproduce igual: el techo no anula su elección.
+        val metrics = context.resources.displayMetrics
+        val maxVideoSide = maxOf(metrics.widthPixels, metrics.heightPixels, 1280)
+        val trackSelector = DefaultTrackSelector(context)
+        trackSelector.setParameters(
+            trackSelector.buildUponParameters()
+                .setMaxVideoSize(maxVideoSide, maxVideoSide)
+                // Explícito: si TODAS las pistas superan el techo (p. ej. el
+                // usuario eligió 1080p en un panel de 720p), se reproduce la de
+                // menor calidad en vez de dejarlo sin vídeo. El techo es solo
+                // el límite del modo automático.
+                .setExceedVideoConstraintsIfNecessary(true)
+                .build(),
+        )
+
         val p = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
             .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
@@ -187,6 +219,16 @@ class ExoPlayerEngine(
     }
 
     fun seekTo(positionMs: Long): Unit = onMain { player?.seekTo(positionMs) }
+
+    /** Cambia el ritmo del tick de estado (ms). 0 = valor por defecto. */
+    fun setTickMs(ms: Int): Unit = onMain {
+        val next = if (ms <= 0) TICK_MS else ms.coerceIn(MIN_TICK_MS, MAX_TICK_MS)
+        if (next == tickMs) return@onMain
+        tickMs = next
+        main.removeCallbacks(tick)
+        // Pausado no hay reloj que mover: el tick solo corre reproduciendo.
+        if (player?.isPlaying == true) main.postDelayed(tick, tickMs.toLong())
+    }
 
     fun setRate(rate: Float): Unit = onMain {
         val p = player ?: return@onMain
@@ -372,7 +414,10 @@ class ExoPlayerEngine(
         // no cuesta batería (solo mientras la app está en primer plano).
         lastEmitAt = System.currentTimeMillis()
         main.removeCallbacks(tick)
-        main.postDelayed(tick, TICK_MS)
+        // Con el player pausado no se emite posición periódica: el siguiente
+        // `emit()` (play, seek, pista, buffer) o `onIsPlayingChanged` reanuda
+        // el tick. Ahorra despertar al SoC y repintados con el vídeo parado.
+        if (p.isPlaying) main.postDelayed(tick, tickMs.toLong())
         sendState(
             mapOf(
                 "positionMs" to p.currentPosition,
@@ -396,6 +441,7 @@ class ExoPlayerEngine(
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
+            if (!p.isPlaying) return
             sendState(
                 mapOf(
                     "positionMs" to p.currentPosition,
@@ -407,7 +453,7 @@ class ExoPlayerEngine(
                     "completed" to (p.playbackState == Player.STATE_ENDED),
                 ),
             )
-            main.postDelayed(this, TICK_MS)
+            main.postDelayed(this, tickMs.toLong())
         }
     }
 
@@ -459,7 +505,9 @@ class ExoPlayerEngine(
 
     companion object {
         private const val CHANNEL = "auris/exo_player"
-        private const val TICK_MS = 250L
+        private const val TICK_MS = 1000
+        private const val MIN_TICK_MS = 200
+        private const val MAX_TICK_MS = 5_000
         private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android) AurisTV"
     }
 }

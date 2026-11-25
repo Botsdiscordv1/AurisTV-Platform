@@ -141,6 +141,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   StreamSubscription? _bufferDurationSub;
 
   bool _showControls = false;
+
+  /// Último ritmo de tick enviado a ExoPlayer (ms), para no repetir el canal.
+  int _lastTickMs = 0;
   bool _isPlaying = false;
   bool _isCompleted = false;
   // ignore: unused_field
@@ -211,6 +214,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       final mobile_exo.AurisExoPlayer? handed = PlaybackHandoff.engine;
       if (handed != null) {
         _exoPlayer = handed;
+        // Motor readoptado: el ritmo de tick se vuelve a aplicar tras el open.
+        _lastTickMs = 0;
         _lastOpenedUrl = PlaybackHandoff.streamUrl.isNotEmpty
             ? PlaybackHandoff.streamUrl
             : widget.sourceUrl;
@@ -229,6 +234,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         // no el stream. El `open()` real lo hace `_cargarEpisodioHlsSeguro`
         // cuando el extract resuelve la URL reproducible (con sus cabeceras).
         _exoPlayer ??= mobile_exo.AurisExoPlayer();
+        _lastTickMs = 0;
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -480,6 +486,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
           _showControls = true;
         }
       });
+      _syncExoTickRate();
     });
 
     _startHideTimer();
@@ -568,13 +575,28 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     _hideControlsTimer = Timer(const Duration(seconds: 3), () {
       if (mounted && _isPlaying) {
         setState(() => _showControls = false);
+        _syncExoTickRate();
       }
     });
   }
 
   void _toggleControls() {
     setState(() => _showControls = !_showControls);
+    _syncExoTickRate();
     if (_showControls) _startHideTimer();
+  }
+
+  /// Tick del motor según lo que se vea: 4 Hz con controles (timeline fluido),
+  /// 1 Hz con la pantalla limpia (nada que refrescar y menos CPU/GPU despierta).
+  void _syncExoTickRate() {
+    final mobile_exo.AurisExoPlayer? exo = _exoPlayer;
+    // Antes del primer `open()` el motor nativo aún no existe y el canal
+    // devolvería NO_ENGINE: se deja el valor por defecto (1000 ms).
+    if (!_isExoEngine || exo == null || !exo.isCreated) return;
+    final int ms = _showControls ? 250 : 1000;
+    if (ms == _lastTickMs) return;
+    _lastTickMs = ms;
+    unawaited(exo.setTickMs(ms));
   }
 
   /// Puente al motor activo: los controles de la UI deben hablar con el motor
@@ -731,7 +753,10 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         // reabre en el borde en vivo.
         startAt: widget.isLive ? Duration.zero : exo.state.position,
         autoplay: true,
-      ));
+      ).then((_) {
+        _lastTickMs = 0;
+        _syncExoTickRate();
+      }));
       // Reaplica volumen/boost por si el motor se recreó al reabrir.
       _applyEngineVolume(_playerVolume, notify: false);
       return;
@@ -968,6 +993,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
       if (isExo) {
         _exoPlayer ??= mobile_exo.AurisExoPlayer();
+        _lastTickMs = 0;
         // Listeners antes de `open()`: el motor nativo emite su primer estado
         // (playing/buffering) en cuanto prepara el medio y no se puede perder.
         _setupPlayerListeners();
@@ -978,6 +1004,10 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
           autoplay: true,
         );
         _resumeApplied = true; // el nativo ya arrancó en la posición pedida
+        // El motor acaba de crearse: reaplica el ritmo que toca (250 ms con
+        // controles en pantalla; 1000 ms si están ocultos).
+        _lastTickMs = 0;
+        _syncExoTickRate();
         return;
       }
 
@@ -1541,6 +1571,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
           _isLongPressSpeedActive = true;
           _showControls = false;
         });
+        _syncExoTickRate();
         HapticFeedback.heavyImpact();
       },
       onLongPressEnd: (_) {
@@ -2413,6 +2444,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
           _showControls = false;
           _position = Duration.zero;
         });
+        _syncExoTickRate();
         final bool isHls = resolvedUrl.contains('.m3u8') || resolvedUrl.contains('/hls/');
         debugPrint('====================================================');
         debugPrint('[WatchScreen STREAM LOG] Fuente/Servidor: ${widget.source} (${widget.serverName ?? ""})');

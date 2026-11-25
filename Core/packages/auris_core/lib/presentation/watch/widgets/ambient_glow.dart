@@ -25,22 +25,28 @@ class AmbientArtImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Transform.scale(
-      scale: scale,
-      child: ImageFiltered(
-        imageFilter: ImageFilter.blur(
-          sigmaX: sigma,
-          sigmaY: sigma,
-          tileMode: TileMode.clamp,
-        ),
-        child: CachedNetworkImage(
-          imageUrl: imageUrl,
-          fit: BoxFit.cover,
-          memCacheWidth: 480,
-          filterQuality: FilterQuality.low,
-          fadeInDuration: const Duration(milliseconds: 300),
-          placeholder: (_, __) => const SizedBox.shrink(),
-          errorWidget: (_, __, ___) => const SizedBox.shrink(),
+    // El blur es caro y el arte no cambia: sin `RepaintBoundary` Flutter lo
+    // vuelve a rasterizar cada vez que la pantalla repinta (el tick de
+    // posición del player, subtítulos, controles…) y eso se paga en GPU y
+    // temperatura durante todo el directo.
+    return RepaintBoundary(
+      child: Transform.scale(
+        scale: scale,
+        child: ImageFiltered(
+          imageFilter: ImageFilter.blur(
+            sigmaX: sigma,
+            sigmaY: sigma,
+            tileMode: TileMode.clamp,
+          ),
+          child: CachedNetworkImage(
+            imageUrl: imageUrl,
+            fit: BoxFit.cover,
+            memCacheWidth: 480,
+            filterQuality: FilterQuality.low,
+            fadeInDuration: const Duration(milliseconds: 300),
+            placeholder: (_, __) => const SizedBox.shrink(),
+            errorWidget: (_, __, ___) => const SizedBox.shrink(),
+          ),
         ),
       ),
     );

@@ -450,6 +450,10 @@ class MainActivity: AudioServiceFragmentActivity() {
                         engine.setRate((args?.get("rate") as? Number)?.toFloat() ?: 1f)
                         result.success(null)
                     }
+                    "setTickMs" -> {
+                        engine.setTickMs((args?.get("ms") as? Number)?.toInt() ?: 0)
+                        result.success(null)
+                    }
                     "setVolume" -> {
                         engine.setVolume((args?.get("volume") as? Number)?.toDouble() ?: 1.0)
                         result.success(null)

@@ -325,6 +325,13 @@ class AurisExoPlayer {
   Future<void> setVolume(double volume) =>
       _invoke('setVolume', <String, Object?>{'volume': volume.clamp(0.0, 1.0)});
 
+  /// Ritmo del tick de estado del motor nativo (ms).
+  ///
+  /// Con los controles ocultos no hace falta 4 Hz de posición: bajarlo a 1 Hz
+  /// reduce a la mitad el puente Kotlin→Dart y los repintados del timeline.
+  Future<void> setTickMs(int ms) =>
+      _invoke('setTickMs', <String, Object?>{'ms': ms});
+
   /// Boost de volumen por encima del 100% (LoudnessEnhancer nativo).
   ///
   /// Solo lo usa el fullscreen del embed y no toca el volumen del sistema:
