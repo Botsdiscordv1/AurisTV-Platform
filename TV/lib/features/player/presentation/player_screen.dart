@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:ui' as ui;
@@ -18,6 +18,7 @@ import 'package:volume_controller/volume_controller.dart';
 import 'package:collection/collection.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/utils/hls_master_quality_parser.dart';
 import 'package:material_symbols_icons/material_symbols_icons.dart';
 
 import 'package:auris_core/auris_core.dart';
@@ -1040,6 +1041,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     });
 
     _initPlayer(track.url, track.headers);
+    if (track.qualities.isEmpty && track.url.toLowerCase().contains('.m3u8')) {
+      HlsMasterQualityParser.parse(track.url, headers: track.headers).then((parsed) {
+        if (!mounted || parsed.length <= 1 || _currentStreamUrl != track.url) return;
+        setState(() => _qualityOptions = parsed);
+      });
+    }
     _startHideTimer();
   }
 

@@ -1147,7 +1147,24 @@ MediaItem _mapHomeItemToMediaItem(HomeItem item, String sectionId) {
   final String effectiveSource = (item.source != null && item.source!.isNotEmpty)
       ? item.source!
       : (item.sources.isNotEmpty ? item.sources.first.source : '');
-  final String effectiveUrl = item.url ?? item.detailUrl ?? item.id;
+  // Senior Fix: El hero de películas no trae `url` de página y `HomeItem.fromJson`
+  // cae a `detailUrl`, que es una ruta relativa de API (/api/detail/movie?title=…).
+  // Esa ruta NO es reproducible: `UrlSecurityValidator` la rechaza y el extract
+  // falla con "[SECURITY] URL con esquema no permitido". Si `sources` trae la URL
+  // http real de la fuente, esa es la URL jugable de la tarjeta.
+  String effectiveUrl = item.url ?? item.detailUrl ?? item.id;
+  if (!isHttpUrl(effectiveUrl) && item.sources.isNotEmpty) {
+    String? realUrl;
+    for (final s in item.sources) {
+      if (!isHttpUrl(s.url)) continue;
+      if (effectiveSource.isEmpty || s.source == effectiveSource) {
+        realUrl = s.url;
+        break;
+      }
+      realUrl ??= s.url;
+    }
+    if (realUrl != null) effectiveUrl = realUrl;
+  }
   final List<SourceItem> effectiveSources = item.sources.isNotEmpty
       ? item.sources
       : (effectiveSource.isNotEmpty ? [SourceItem(source: effectiveSource, url: effectiveUrl, quality: 'HD')] : const []);

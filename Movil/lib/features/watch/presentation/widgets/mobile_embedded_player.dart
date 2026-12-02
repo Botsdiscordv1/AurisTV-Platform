@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:auris_core/auris_core.dart';
 
 import '../../../../core/utils/pip_service.dart';
+import '../../../../core/utils/hls_master_quality_parser.dart';
 import '../../../player/presentation/mobile_video_surface.dart';
 import '../../../player/presentation/widgets/player_option_sheets.dart';
 import '../../../player/exo/auris_exo_player.dart' as mobile_exo;
@@ -121,10 +122,21 @@ class MobileEmbeddedPlayer extends ConsumerStatefulWidget {
 class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
   Timer? _hideControlsTimer;
   String _lastOpenedUrl = '';
+  /// URL que resolvió el extract (el master). Va aparte de [_lastOpenedUrl],
+  /// que es la que está sonando y que los sheets de Calidad/Idioma cambian por
+  /// una variante elegida a mano: si se usara el mismo campo, elegir calidad
+  /// haría que este guardia "URL nueva" reabriera el master y deshiciera el
+  /// cambio. En Web también viven en campos distintos (`resolvedUrl` en el
+  /// watch / `sourceUrl` en el player).
+  String _resolvedStreamUrl = '';
   Map<String, String> _lastOpenedHeaders = const <String, String>{};
 
   /// Calidad activa del track actual ('auto' = mejor disponible).
   String _currentQualityLabel = 'auto';
+  final ValueNotifier<List<QualityOption>> _parsedMasterQualitiesNotifier = ValueNotifier(const []);
+  List<QualityOption> get _parsedMasterQualities => _parsedMasterQualitiesNotifier.value;
+  set _parsedMasterQualities(List<QualityOption> v) => _parsedMasterQualitiesNotifier.value = v;
+  String _parsedMasterUrl = '';
 
   /// Volumen del motor 0..200. Por encima de 100 es el boost y solo se usa en
   /// fullscreen; nunca toca el volumen del sistema.
@@ -219,6 +231,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         _lastOpenedUrl = PlaybackHandoff.streamUrl.isNotEmpty
             ? PlaybackHandoff.streamUrl
             : widget.sourceUrl;
+        // Lo que se readopta ya es lo que sonaba: el guardia de "URL nueva"
+        // no debe volver a abrirlo.
+        _resolvedStreamUrl = _lastOpenedUrl;
         _lastOpenedHeaders = PlaybackHandoff.headers;
         _position = handed.state.position;
         if (handed.state.duration > Duration.zero) {
@@ -692,18 +707,86 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     }
     final active = ref.read(activePlayerProvider);
     final tracks = active.availableTracks;
-    if (tracks.isEmpty) return const <QualityOption>[];
     final idx = active.selectedTrackIndex;
-    return tracks[idx < tracks.length ? idx : 0].qualities;
+    final track =
+        tracks.isNotEmpty ? tracks[idx < tracks.length ? idx : 0] : null;
+
+    // Variantes que el propio extractor adjuntó a la pista (SSE).
+    if (track != null && track.qualities.isNotEmpty) return track.qualities;
+
+    // Master del stream que se está reproduciendo: se parsea AUNQUE la sesión
+    // no tenga tracks. El embedded de Web hace lo mismo en
+    // `_parseHlsVariantsIfNeeded`, por eso allí Calidad nunca sale vacía.
+    final String targetUrl =
+        (track != null && track.url.isNotEmpty) ? track.url : _lastOpenedUrl;
+    if (targetUrl.isNotEmpty) {
+      _parsePlayingMaster(
+        targetUrl,
+        (track != null && track.headers.isNotEmpty)
+            ? track.headers
+            : _lastOpenedHeaders,
+      );
+    }
+    if (_parsedMasterQualities.isNotEmpty) return _parsedMasterQualities;
+
+    // Sin master multibitrate: en ExoPlayer quedan las variantes que el
+    // propio motor nativo reporta para la pista en curso.
+    if (_isExoEngine) {
+      final exoTracks = (_exoPlayer?.state.videoTracks ?? const [])
+          .where((v) => v.height > 0)
+          .toList()
+        ..sort((a, b) => b.height.compareTo(a.height));
+      if (exoTracks.length > 1) {
+        final seen = <int>{};
+        return [
+          for (final v in exoTracks)
+            if (seen.add(v.height))
+              QualityOption(
+                key: 'exo_${v.groupId}_${v.index}',
+                label: '${v.height}p',
+                url: targetUrl,
+                headers: (track != null && track.headers.isNotEmpty)
+                    ? track.headers
+                    : _lastOpenedHeaders,
+                bandwidth: v.bitrate > 0 ? v.bitrate : null,
+              ),
+        ];
+      }
+    }
+    return const <QualityOption>[];
+  }
+
+  /// Descubre las variantes del manifiesto maestro del stream en reproducción.
+  ///
+  /// No depende de `activePlayerProvider.availableTracks`: si el extract
+  /// emitió un solo evento y `play()` limpió las pistas, el menú de Calidad
+  /// sigue poblándose con el master real (mismo criterio que
+  /// `CleanEmbeddedPlayer._loadSource` en Web). El resultado se publica en el
+  /// [ValueNotifier] para que el tile se repinta solo si el parse termina
+  /// con el panel de ajustes abierto.
+  void _parsePlayingMaster(String url, Map<String, String> headers) {
+    if (url.isEmpty || !url.toLowerCase().contains('.m3u8')) return;
+    if (_parsedMasterUrl == url) return;
+    _parsedMasterUrl = url;
+    HlsMasterQualityParser.parse(url, headers: headers).then((parsed) {
+      if (!mounted || parsed.isEmpty || _parsedMasterUrl != url) return;
+      _parsedMasterQualities = parsed;
+    });
   }
 
   void _openQualitySheet() {
     final active = ref.read(activePlayerProvider);
     final tracks = active.availableTracks;
-    if (tracks.isEmpty) return;
     final idx = active.selectedTrackIndex;
-    final track = tracks[idx < tracks.length ? idx : 0];
+    final track = tracks.isNotEmpty ? tracks[idx < tracks.length ? idx : 0] : null;
     final options = _currentQualities;
+    // "Automática" reabre el maestro (de la pista en curso o el que resolvió
+    // el extract): si se usara _lastOpenedUrl, tras elegir 1080p se reabriría
+    // la propia variante y "Automática" no surtiría efecto. Es lo que hace el
+    // embedded de Web con `_masterStreamUrl`.
+    final baseUrl = track?.url ??
+        (_resolvedStreamUrl.isNotEmpty ? _resolvedStreamUrl : _lastOpenedUrl);
+    final baseHeaders = track?.headers ?? _lastOpenedHeaders;
     PlayerSheets.show(
       context,
       title: 'Calidad de video',
@@ -712,7 +795,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         subtitle: 'Mejor calidad disponible',
         icon: AurisIcons.hd,
         isCurrent: _currentQualityLabel == 'auto',
-        onTap: () => _applyQualityStream(track.url, track.headers, 'auto'),
+        onTap: () => _applyQualityStream(baseUrl, baseHeaders, 'auto'),
       ),
       options: options
           .map((q) => PlayerSheetOption(
@@ -1100,13 +1183,6 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
 
   void _showSettingsSheet() {
     final String currentSpeedLabel = '${_engineRate}x';
-    final activePlayer = ref.read(activePlayerProvider);
-    final currentTrack = activePlayer.availableTracks.where(
-      (t) => t.url == _lastOpenedUrl || t.url == widget.sourceUrl,
-    ).firstOrNull;
-    final String trailingLang = currentTrack != null
-        ? '${currentTrack.label.isNotEmpty ? currentTrack.label : widget.source}${currentTrack.quality.isNotEmpty ? ' - ${currentTrack.quality.toUpperCase()}' : ''}'
-        : (widget.source.isNotEmpty ? widget.source : 'Automático');
 
     showModalBottomSheet(
       context: context,
@@ -1128,15 +1204,16 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
               child: Consumer(
                 builder: (context, consumerRef, _) {
                   // Observar el provider para que el sheet se reconstruya cuando
-                  // el discovery HLS asíncrono rellene las qualities del track.
-                  final _sheetActive = consumerRef.watch(activePlayerProvider);
-                  final _sheetTracks = _sheetActive.availableTracks;
-                  final _sheetIdx = _sheetActive.selectedTrackIndex;
-                  final _sheetQualities = (widget.isLive && widget.liveVariants.isNotEmpty)
-                      ? widget.liveVariants
-                      : (_sheetTracks.isEmpty
-                          ? const <QualityOption>[]
-                          : _sheetTracks[_sheetIdx < _sheetTracks.length ? _sheetIdx : 0].qualities);
+                  // lleguen los tracks SSE o el discovery HLS rellene las
+                  // qualities del track (en Web el panel es igual de reactivo).
+                  final sheetActive = consumerRef.watch(activePlayerProvider);
+                  final sheetTracks = sheetActive.availableTracks;
+                  final sheetCurrentTrack = sheetTracks.where(
+                    (t) => t.url == _lastOpenedUrl || t.url == widget.sourceUrl,
+                  ).firstOrNull;
+                  final String sheetTrailingLang = sheetCurrentTrack != null
+                      ? '${sheetCurrentTrack.label.isNotEmpty ? sheetCurrentTrack.label : widget.source}${sheetCurrentTrack.quality.isNotEmpty ? ' - ${sheetCurrentTrack.quality.toUpperCase()}' : ''}'
+                      : (widget.source.isNotEmpty ? widget.source : 'Automático');
 
                 return StatefulBuilder(
                 builder: (context, setSheetState) {
@@ -1190,17 +1267,29 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             },
                           ),
 
-                          // Calidad de video (mismo dato que usa el player grande).
-                          if (_sheetQualities.length > 1)
-                            _settingsTile(
-                              bottomSheetContext,
-                              icon: AurisIcons.hd,
-                              title: 'Calidad',
-                              trailing: _currentQualityLabel == 'auto'
-                                  ? 'Auto'
-                                  : _currentQualityLabel,
-                              onTap: _openQualitySheet,
-                            ),
+                          // Calidad de video: mismo criterio que en Web
+                          // (`if (_discoveredQualities.isNotEmpty)`), solo se
+                          // pinta cuando hay lista real que ofrecer. El
+                          // ValueListenableBuilder la repinta sola si el parse
+                          // del master termina con el panel abierto.
+                          ValueListenableBuilder<List<QualityOption>>(
+                            valueListenable: _parsedMasterQualitiesNotifier,
+                            builder: (_, __, ___) {
+                              final opts = _currentQualities;
+                              if (opts.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return _settingsTile(
+                                bottomSheetContext,
+                                icon: AurisIcons.hd,
+                                title: 'Calidad',
+                                trailing: _currentQualityLabel == 'auto'
+                                    ? 'Auto'
+                                    : _currentQualityLabel,
+                                onTap: _openQualitySheet,
+                              );
+                            },
+                          ),
 
 
                           if (_isExoEngine &&
@@ -1215,12 +1304,12 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                             ),
 
                           // Idioma / Tracks streams de WebWatch SSE con quality (ej. SUB-ES, LAT, etc.)
-                          if (activePlayer.availableTracks.isNotEmpty)
+                          if (sheetTracks.isNotEmpty)
                             _settingsTile(
                               bottomSheetContext,
                               icon: AurisIcons.language,
                               title: 'Idioma',
-                              trailing: trailingLang,
+                              trailing: sheetTrailingLang,
                               onTap: _openLanguageSheet,
                             ),
 
@@ -2434,7 +2523,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         ...?widget.initialHeaders,
       };
 
-      if (resolvedUrl.isNotEmpty && _lastOpenedUrl != resolvedUrl) {
+      if (resolvedUrl.isNotEmpty && _resolvedStreamUrl != resolvedUrl) {
+        _resolvedStreamUrl = resolvedUrl;
         _lastOpenedUrl = resolvedUrl;
 
         // Si el player ya está activo reproduciendo esta misma URL (ej: venimos del MiniPlayer)
@@ -2470,9 +2560,32 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
         // Senior Fix (Riverpod 2.x): modificar providers dentro de build() está prohibido.
         // Usar Future.microtask para retrasar la carga después de que el árbol de widgets
         // termine de construirse.
-        Future.microtask(() {
+        //
+        // El empujón de tracks va DESPUÉS de la carga: `play()` limpia
+        // `availableTracks` al cambiar de contenido (active_player_provider.dart:451)
+        // y, como esto corre en un microtask (después del postFrame que usa el
+        // `ref.listen` de abajo), sin este segundo `updateSession` la hoja de
+        // ajustes se quedaría sin "Idioma" y sin calidades de pista. Es el
+        // mismo remarque que hace el watch de Web en su bloque `whenData`.
+        Future.microtask(() async {
           if (!mounted) return;
-          _cargarEpisodioHlsSeguro(resolvedUrl, resolvedHeaders);
+          // Descartar las variantes del stream anterior: el embed no se
+          // remonta al cambiar de episodio o de servidor.
+          _parsedMasterUrl = '';
+          _parsedMasterQualities = const <QualityOption>[];
+          _currentQualityLabel = 'auto';
+          // Master HLS del stream que va a sonar: se parsea aunque la sesión
+          // no tenga tracks (patrón de CleanEmbeddedPlayer._loadSource).
+          _parsePlayingMaster(resolvedUrl, resolvedHeaders);
+          await _cargarEpisodioHlsSeguro(resolvedUrl, resolvedHeaders);
+          if (!mounted) return;
+          final playableTracks =
+              extractRes.tracks.where((t) => !t.isDownload).toList();
+          if (playableTracks.isNotEmpty) {
+            ref
+                .read(activePlayerProvider.notifier)
+                .updateSession(tracks: playableTracks);
+          }
         });
       }
     });

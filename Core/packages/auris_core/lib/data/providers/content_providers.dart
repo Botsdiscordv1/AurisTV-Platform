@@ -766,8 +766,11 @@ final discoveredSourcesProvider = Provider.family<List<SearchResult>, Discovered
     final itemSources = r.sources.isNotEmpty ? r.sources : [SourceItem(source: r.source, url: r.url, quality: r.quality)];
     for (final s in itemSources) {
       if (s.source.isEmpty || s.source.toUpperCase() == 'TMDB' || s.source.toUpperCase() == 'ANILIST' || s.source.toUpperCase() == 'TRAKT') continue;
-      // URL numérica (ej. "9" de HomeItem TMDB sin url real) no es fuente válida
-      if (s.url.isEmpty || RegExp(r'^\d+$').hasMatch(s.url.trim())) continue;
+      // URL numérica (ej. "9" de HomeItem TMDB sin url real) no es fuente válida.
+      // Tampoco lo es una ruta relativa de API (/api/detail/movie?title=…): no es
+      // http(s), así que el extract la rechaza con "[SECURITY] URL con esquema no
+      // permitido" y la fuente jamás podría reproducirse.
+      if (!isHttpUrl(s.url) || RegExp(r'^\d+$').hasMatch(s.url.trim())) continue;
       if (isDiscovered && isListingUrl(s.url)) continue;
       // Variantes descubiertas (mini/spin-off) no pisan la lista curada.
       if (isRogueVariant(s, params.initialSources)) continue;

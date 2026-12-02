@@ -310,6 +310,11 @@ final unifiedContentProvider = Provider.autoDispose
   final Set<String> seen = {};
 
   void add(SearchResult s) {
+    // Fuente no reproducible: rutas relativas de API (/api/detail/movie?title=…)
+    // o títulos guardados en `url` no pasan la validación de seguridad del extract
+    // ("[SECURITY] URL con esquema no permitido") y nunca van a poder sonar.
+    // Fuera de la lista: si hay fuentes reales (búsqueda/tarjeta) se usan esas.
+    if (!isHttpUrl(s.url)) return;
     final key = '${s.source}|${s.url}';
     if (seen.add(key)) {
       if (isSeasonUnified(s.source)) {
