@@ -157,6 +157,7 @@ class ApiEndpoints {
     'doramasmp4',
     'pandrama',
     'doramaslatinox',
+    'doramashoy',
   ];
   static const List<String> animeSourceHints = [
     'jkanime',
@@ -182,6 +183,8 @@ class ApiEndpoints {
     'lamovie',
     'repelishd',
     'cuevana',
+    'cinehdplus',
+    'cinehd',
     'cliver',
   ];
 
@@ -358,9 +361,9 @@ class ApiEndpoints {
       if (source != null && source.isNotEmpty) return baseUrlForSource(source, category);
       if (lowerUrl.contains('ppvservices') || lowerUrl.contains('ppv')) return sportsBaseUrl;
       // Auto-inferir desde la URL si no se pasó hint (gnulahd/onlypelis -> 3001, anime hosts -> 3000, doramas -> 3002)
-      if (lowerUrl.contains('gnulahd') || lowerUrl.contains('onlypelis') || lowerUrl.contains('pelispedia') || lowerUrl.contains('lamovie') || lowerUrl.contains('repelishd') || lowerUrl.contains('nu/') ) {
+      if (lowerUrl.contains('gnulahd') || lowerUrl.contains('onlypelis') || lowerUrl.contains('pelispedia') || lowerUrl.contains('lamovie') || lowerUrl.contains('repelishd') || lowerUrl.contains('cinehdplus') || lowerUrl.contains('nu/') ) {
         // wp.com/nu es ambiguo, pero si la URL original es gnulahd, ya se detectó vía source; fallback conservador a movies
-        if (lowerUrl.contains('gnulahd') || lowerUrl.contains('onlypelis') || lowerUrl.contains('lamovie') || lowerUrl.contains('repelishd')) return moviesSeriesBaseUrl;
+        if (lowerUrl.contains('gnulahd') || lowerUrl.contains('onlypelis') || lowerUrl.contains('lamovie') || lowerUrl.contains('repelishd') || lowerUrl.contains('cinehdplus')) return moviesSeriesBaseUrl;
       }
       if (lowerUrl.contains('jkanime') || lowerUrl.contains('animeav1') || lowerUrl.contains('animed23') || lowerUrl.contains('animejara') || lowerUrl.contains('veranime') || lowerUrl.contains('latinoyt')) return animeBaseUrl;
       if (lowerUrl.contains('tudorama') || lowerUrl.contains('doramas')) return kdramasBaseUrl;

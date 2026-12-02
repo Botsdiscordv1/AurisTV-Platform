@@ -2325,9 +2325,9 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
                 ),
           secondaryActions: isMobilePortrait ? null : _buildCircularActions(context, isMobile: isMobile, poster: currentSource?.thumbnail, banner: heroBanner),
           synopsis: _buildSynopsis(detailData),
-          selectors: (displayTotalSeasons > 1 || currentSource != null) ? Row(
+          selectors: (!isMovieCategory && displayTotalSeasons > 1 || currentSource != null) ? Row(
             children: [
-              if (displayTotalSeasons > 1) ...[
+              if (!isMovieCategory && displayTotalSeasons > 1) ...[
                 SeasonSelector(
                   data: SeasonSelectorData(
                     currentSeason: currentSeason,

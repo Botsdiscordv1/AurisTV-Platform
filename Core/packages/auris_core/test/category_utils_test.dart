@@ -221,4 +221,21 @@ void main() {
       expect(simplifySourceName('CLIVER'), 'CVR');
     });
   });
+
+  group('simplifySourceName para DoramasHoy', () {
+    test('Simplifica DoramasHoy a DRH', () {
+      expect(simplifySourceName('doramashoy'), 'DRH');
+      expect(simplifySourceName('DoramasHoy'), 'DRH');
+      expect(simplifySourceName('DORAMASHOY'), 'DRH');
+    });
+  });
+
+  group('simplifySourceName para CineHDPlus', () {
+    test('Simplifica CineHDPlus a CHD', () {
+      expect(simplifySourceName('cinehdplus'), 'CHD');
+      expect(simplifySourceName('CineHDPlus'), 'CHD');
+      expect(simplifySourceName('CINEHDPLUS'), 'CHD');
+      expect(simplifySourceName('cinehd'), 'CHD');
+    });
+  });
 }

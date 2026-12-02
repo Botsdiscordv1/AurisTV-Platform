@@ -545,11 +545,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
     if (widget.sourceUrl != oldWidget.sourceUrl) {
       _loadSource();
     }
-    if (oldWidget.isFullscreen && !widget.isFullscreen && _volume > 100) {
-      // El boost solo vive en pantalla completa: al salir baja al 100 %.
-      _volume = 100;
-      _applyEngineVolume();
-    }
+    // El boost está disponible en embed normal y pantalla completa.
   }
 
   Future<List<QualityOption>> _parseHlsVariantsIfNeeded(
@@ -719,8 +715,8 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   }
 
   void _setVolume(double val) {
-    // 0..200: por encima de 100 es el boost y solo se permite en fullscreen.
-    final double max = widget.isFullscreen ? 200.0 : 100.0;
+    // 0..200: por encima de 100 es el boost (disponible en embed y fullscreen).
+    const double max = 200.0;
     setState(() {
       _volume = val.clamp(0.0, max);
       if (_volume > 0) {
@@ -737,8 +733,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
   /// escritorio acepta el valor directo. Nunca se toca el volumen del sistema.
   void _applyEngineVolume() {
     final player = ref.read(activePlayerProvider).engine;
-    final double target =
-        widget.isFullscreen ? _volume : _volume.clamp(0.0, 100.0);
+    final double target = _volume;
     if (target <= 100) {
       player?.setVolume(target);
       if (_boostActive) {
@@ -980,11 +975,11 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       _startHideTimer();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowUp) {
-      _setVolume((_volume + 10).clamp(0, 100));
+      _setVolume(_volume + 10);
       _startHideTimer();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowDown) {
-      _setVolume((_volume - 10).clamp(0, 100));
+      _setVolume(_volume - 10);
       _startHideTimer();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.keyN) {
@@ -2448,8 +2443,7 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                       ),
                     ),
                     const Text(
-                      'Por encima del 100 % se aplica el boost del reproductor '
-                      '(solo en pantalla completa).',
+                      'Por encima del 100 % se aplica el boost del reproductor.',
                       style: TextStyle(color: Colors.white38, fontSize: 10),
                     ),
                   ],
@@ -2785,12 +2779,12 @@ class _YouTubeVolumeSliderState extends State<_YouTubeVolumeSlider> {
 
   void _updateVolumeFromOffset(double localDx) {
     final double fraction = (localDx / _trackWidth).clamp(0.0, 1.0);
-    widget.onVolumeChanged(fraction * 100.0);
+    widget.onVolumeChanged(fraction * 200.0);
   }
 
   @override
   Widget build(BuildContext context) {
-    final double fraction = (widget.volume / 100.0).clamp(0.0, 1.0);
+    final double fraction = (widget.volume / 200.0).clamp(0.0, 1.0);
     final double handleLeft = (fraction * _trackWidth) - (_handleSize / 2.0);
 
     return MouseRegion(

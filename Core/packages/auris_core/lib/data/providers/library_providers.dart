@@ -342,7 +342,7 @@ SearchResult? seedFromFavorite(FavoriteItem f) {
 List<FavoriteItem> filterLibraryFavorites(
     List<FavoriteItem> favorites, String filter) {
   if (filter == 'todos') return favorites;
-  const kdramaHints = ['tudorama', 'doramasyt', 'doramasmp4', 'pandrama'];
+  const kdramaHints = ['tudorama', 'doramasyt', 'doramasmp4', 'pandrama', 'doramashoy'];
   const animeHints = [
     'jkanime',
     'animeav1',

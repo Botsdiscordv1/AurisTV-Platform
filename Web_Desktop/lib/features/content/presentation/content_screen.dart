@@ -1740,13 +1740,27 @@ class _ContentScreenState extends ConsumerState<ContentScreen> with WidgetsBindi
   Timer? _timeoutFallbackTimer;
   bool _hasOpenedPlayer = false;
 
-  /// Memoria estática de fuentes conocidas por título/url para Web.
+  /// Memoria estática de fuentes conocidas por título/url/formato para Web.
   /// Previene que al navegar a `/watch` y dar Atrás (`context.go`) se pierdan
   /// las fuentes suplementarias descubiertas (ej. AV1 + JKA).
   static final Map<String, List<SearchResult>> _discoveredSourcesMemoryCache = {};
 
+  String get _contentSourceCacheKey {
+    final cleanTitle = (widget.title.isNotEmpty ? widget.title : widget.url).trim().toLowerCase();
+    final effectiveKind = (widget.kind ?? widget.result?.kind ?? '').trim().toLowerCase();
+    final effectiveCategory = widget.category.trim().toLowerCase();
+    final isMovieish = effectiveKind == 'movie' ||
+        effectiveKind == 'pelicula' ||
+        effectiveCategory.contains('movie') ||
+        effectiveCategory.contains('pelicula') ||
+        (widget.result != null && isMovieResult(widget.result!));
+    final formatTag = isMovieish ? 'movie' : 'series';
+    final yearTag = widget.year ?? widget.result?.year ?? '';
+    return '$formatTag|$cleanTitle|$yearTag';
+  }
+
   List<SearchResult>? _resolveInitialSources() {
-    final String key = (widget.title.isNotEmpty ? widget.title : widget.url).trim().toLowerCase();
+    final String key = _contentSourceCacheKey;
     final cached = _discoveredSourcesMemoryCache[key];
     if (cached != null && cached.isNotEmpty) {
       if (widget.result != null) {
@@ -3496,7 +3510,7 @@ void _openPlayer(PlayerRequest player) {
 
       ref.listen<UnifiedContentState>(unifiedContentProvider(detailParams), (prev, next) {
         if (next.allSources.isNotEmpty) {
-          final String key = (widget.title.isNotEmpty ? widget.title : widget.url).trim().toLowerCase();
+          final String key = _contentSourceCacheKey;
           _discoveredSourcesMemoryCache[key] = next.allSources;
 
           final currentInPlayer = ref.read(activeContentSourcesProvider);
@@ -3715,9 +3729,9 @@ void _openPlayer(PlayerRequest player) {
         mainAction: _buildMainActionButton(context, isMobile: isMobile),
         secondaryActions: _buildCircularActions(context, isMobile: isMobile),
         synopsis: _buildSynopsis(detailData, isCompact: !isMobile && width < 1200),
-        selectors: (resolvedTotalSeasons > 1 || currentSource != null) ? Row(
+        selectors: (!isMovieCategory && resolvedTotalSeasons > 1 || currentSource != null) ? Row(
           children: [
-            if (resolvedTotalSeasons > 1) ...[
+            if (!isMovieCategory && resolvedTotalSeasons > 1) ...[
               SeasonSelector(
                 data: SeasonSelectorData(
                   currentSeason: currentSeason,
@@ -4132,11 +4146,11 @@ void _openPlayer(PlayerRequest player) {
                                 ),
                                 SizedBox(height: gapActionsToSelectors),
                                 // Selectores
-                                if (totalSeasons > 1 || currentSource != null)
+                                if (!isMovieCategory && totalSeasons > 1 || currentSource != null)
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (totalSeasons > 1) ...[
+                                      if (!isMovieCategory && totalSeasons > 1) ...[
                                         SizedBox(
                                           width: selectorWidth + 30,
                                           child: SeasonSelector(

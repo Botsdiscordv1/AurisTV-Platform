@@ -53,6 +53,28 @@ class VideoTrackOption {
     this.color,
   });
 
+  VideoTrackOption copyWith({
+    String? label,
+    String? url,
+    bool? isEmbed,
+    bool? isDownload,
+    Map<String, String>? headers,
+    List<QualityOption>? qualities,
+    String? quality,
+    int? color,
+  }) {
+    return VideoTrackOption(
+      label: label ?? this.label,
+      url: url ?? this.url,
+      isEmbed: isEmbed ?? this.isEmbed,
+      isDownload: isDownload ?? this.isDownload,
+      headers: headers ?? this.headers,
+      qualities: qualities ?? this.qualities,
+      quality: quality ?? this.quality,
+      color: color ?? this.color,
+    );
+  }
+
   factory VideoTrackOption.fromJson(Map<String, dynamic> json) {
     final rawUrl = json['url'] as String? ?? '';
     return VideoTrackOption(

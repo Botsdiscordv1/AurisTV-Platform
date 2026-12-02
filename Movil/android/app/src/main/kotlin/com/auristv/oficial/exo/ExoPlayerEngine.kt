@@ -77,15 +77,14 @@ class ExoPlayerEngine(
         if (player != null) return@onMain
         // OkHttp en lugar de HttpURLConnection: mantiene el pool de conexiones
         // vivo entre segmentos HLS (keep-alive + HTTP/2 cuando el CDN lo
-        // soporta) y evita el handshake TLS por segmento, que es lo que hacía
-        // que el cargador llegara tarde al siguiente fragmento.
+        // soporta) y evita el handshake TLS por segmento.
         val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(16, 10, TimeUnit.MINUTES))
             .build()
         // `setUserAgent` es el UA por defecto: los headers que manda Dart en
         // cada `open` siguen teniendo prioridad.
@@ -93,26 +92,21 @@ class ExoPlayerEngine(
             .setUserAgent(DEFAULT_USER_AGENT)
         httpDataSourceFactory = factory
 
-        // Colchón por delante del playhead: es lo que hace que Media3 siga
-        // pidiendo segmentos HLS al servidor mientras el vídeo suena (paridad
-        // con `demuxer-readahead-secs 30` / `demuxer-max-bytes` de mpv).
-        // `minBufferMs` es el objetivo real de precarga: con 15 s el cargador
-        // se paraba tras uno o dos segmentos y la reproducción llegaba a
-        // esperar la descarga del siguiente.
+        // Buffer agresivo estilo Web/Hls.js: precarga continua de segmentos HLS
+        // para tener un colchón de 60-90 segundos por delante. Así, si un segmento
+        // tarda en descargar desde el CDN/proxy, ya fue descargado por adelantado
+        // y la reproducción fluye sin micro-pausas ni pausas por buffering.
+        // Además, conserva 60 segundos hacia atrás para adelantar/retroceder al instante.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 30_000,
-                /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                /* minBufferMs = */ 60_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
             )
-            // El objetivo en tiempo manda sobre el tope en bytes: sin esto un
-            // HLS de bitrate alto deja de precargar al llenar el allocator y
-            // vuelve a esperar al siguiente segmento.
+            .setTargetBufferBytes(64 * 1024 * 1024) // 64 MB de memoria dedicada al buffer
             .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
-            // Conserva 30 s hacia atrás desde el keyframe anterior, así un
-            // retroceso corto no vuelve a descargar segmentos.
-            .setBackBuffer(30_000, true)
+            .setBackBuffer(/* backBufferDurationMs = */ 60_000, /* retainBackBufferFromKeyframe = */ true)
             .build()
 
         // Calor: techo de decodificación. El catálogo llega como mucho a

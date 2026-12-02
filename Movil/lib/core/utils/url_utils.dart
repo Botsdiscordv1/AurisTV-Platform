@@ -26,6 +26,7 @@ class UrlUtils {
     'PelisPedia': 'pp|https://www.pelispedia.li/',
     'RePelisHD': 'rh|https://repelishd.pics/',
     'Cliver': 'cv|https://cliver.mom/',
+    'CineHDPlus': 'ch|https://cinehdplus.org/',
     'TMDB': 'tm|tmdb://',
     'AniList': 'ai|anilist://',
   };
@@ -144,17 +145,13 @@ class UrlUtils {
     try {
       if (token.isEmpty && (slug == null || slug.isEmpty)) return null;
 
-      // 1. Intento rápido: buscar en cache por Token / ID
+      // 1. Intento rápido: buscar en cache por Token exacto
       if (token.isNotEmpty && _memoryCache.containsKey(token)) {
         return _memoryCache[token];
       }
 
-      // 2. Intento rápido por slug
-      if (slug != null && slug.isNotEmpty && _memoryCache.containsKey(slug)) {
-        return _memoryCache[slug];
-      }
-
-      // 3. Desencriptar token auto-contenido si vino en la URL
+      // 2. Desencriptar token auto-contenido si vino en la URL.
+      // El token es específico y evita colisiones por slug entre serie y película homónima.
       if (token.isNotEmpty) {
         try {
           var normalized = token;

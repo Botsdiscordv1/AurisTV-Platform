@@ -334,6 +334,14 @@ final unifiedContentProvider = Provider.autoDispose
         if (s.url.isEmpty || RegExp(r'^\d+$').hasMatch(s.url.trim())) continue;
         add(r.copyWith(source: s.source, url: s.url, quality: s.quality, slug: s.slug, type: s.type));
       }
+      // Senior Safety Guard: si r.source y r.url son válidos y r.sources no contenía
+      // la fuente primaria de r, asegurar que se agregue para no perder la fuente original.
+      if (r.source.isNotEmpty && r.url.isNotEmpty &&
+          !items.any((s) => s.source == r.source && s.url == r.url) &&
+          r.source.toUpperCase() != 'TMDB' && r.source.toUpperCase() != 'ANILIST' && r.source.toUpperCase() != 'TRAKT' &&
+          !RegExp(r'^\d+$').hasMatch(r.url.trim())) {
+        add(r);
+      }
     }
   }
   for (final s in discovered) {
@@ -394,12 +402,21 @@ final unifiedContentProvider = Provider.autoDispose
     });
   }
 
+  // Si params.kind/type dicen explícitamente 'series'/'tv', es serie sin importar
+  // lo que devuelva TMDB (puede confundir un título de serie con una película homónima).
+  final paramsForceSeries = params.kind?.toLowerCase() == 'series' ||
+      params.kind?.toLowerCase() == 'tv' ||
+      params.type?.toLowerCase() == 'series' ||
+      params.type?.toLowerCase() == 'tv';
+
   if (selected != null) {
     final detailData = detailAsync.valueOrNull;
-    final isMovieish = detailData?.isMovieish ?? (params.category.contains('movie') || 
-                       params.kind?.toLowerCase().contains('movie') == true || 
-                       params.kind?.toLowerCase().contains('pelicula') == true ||
-                       params.type?.toLowerCase().contains('movie') == true);
+    final isMovieish = paramsForceSeries
+        ? false
+        : (detailData?.isMovieish ?? (params.category.contains('movie') ||
+              params.kind?.toLowerCase().contains('movie') == true ||
+              params.kind?.toLowerCase().contains('pelicula') == true ||
+              params.type?.toLowerCase().contains('movie') == true));
 
     // Buscar URL de JKAnime en las fuentes disponibles (aunque no sea la activa).
     // Se limpia el hash de temporada (#season-N) para obtener la URL canónica.
@@ -512,10 +529,12 @@ final unifiedContentProvider = Provider.autoDispose
     cast: castAsync,
     relations: relationsAsync,
     themes: themesAsync,
-    isMovieish: detailData?.isMovieish ?? (params.category.contains('movie') || 
-                 params.kind?.toLowerCase().contains('movie') == true || 
-                 params.kind?.toLowerCase().contains('pelicula') == true ||
-                 params.type?.toLowerCase().contains('movie') == true),
+    isMovieish: paramsForceSeries
+        ? false
+        : (detailData?.isMovieish ?? (params.category.contains('movie') ||
+              params.kind?.toLowerCase().contains('movie') == true ||
+              params.kind?.toLowerCase().contains('pelicula') == true ||
+              params.type?.toLowerCase().contains('movie') == true)),
     seasonTitle: input.season > 1 ? seasonTitleFor(stripSeasonSuffix(params.title), input.season) : null,
   );
 });

@@ -50,6 +50,35 @@ bool searchResultsCanBeFused(SearchResult a, SearchResult b) {
 /// rellenando sus huecos con los del otro.
 SearchResult fuseSearchResults(SearchResult existing, SearchResult incoming) {
   final mergedSources = List<SourceItem>.from(existing.sources);
+
+  // Si existing no tenía sources anidadas, su fuente primaria es la única y debe incluirse
+  if (mergedSources.isEmpty && existing.source.isNotEmpty && existing.url.isNotEmpty) {
+    mergedSources.add(
+      SourceItem(
+        source: existing.source,
+        url: existing.url,
+        quality: existing.quality,
+        slug: existing.slug,
+        type: existing.type,
+      ),
+    );
+  }
+
+  // Si incoming no tenía sources anidadas, su fuente primaria debe agregarse
+  if (incoming.sources.isEmpty && incoming.source.isNotEmpty && incoming.url.isNotEmpty) {
+    if (!mergedSources.any((s) => s.source == incoming.source && s.url == incoming.url)) {
+      mergedSources.add(
+        SourceItem(
+          source: incoming.source,
+          url: incoming.url,
+          quality: incoming.quality,
+          slug: incoming.slug,
+          type: incoming.type,
+        ),
+      );
+    }
+  }
+
   for (final src in incoming.sources) {
     if (!mergedSources.any((s) => s.source == src.source && s.url == src.url)) {
       mergedSources.add(src);

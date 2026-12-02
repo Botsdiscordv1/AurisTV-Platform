@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:collection/collection.dart';
 import '../../auris_core.dart';
+import '../../core/utils/hls_variant_parser.dart';
 import 'playback_config_provider.dart';
 import 'playback_history_provider.dart';
 
@@ -397,7 +398,8 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       }
       return;
     }
-    // Si es ExoPlayer y es un embed URL, caemos aquí para la reproducción normal    // La UI intentará usar otra fuente o el user verá el selector de fuentes
+    // Si es ExoPlayer y es un embed URL, caemos aquí para la reproducción normal
+    // La UI intentará usar otra fuente o el user verá el selector de fuentes
     
     final bool isSameContent = state.currentItem?.id == item.id;
     final bool isSameUrl = state.url == url;
@@ -585,6 +587,55 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
       );
     } catch (_) {
       // Ignora notify a Consumer defunct (race al cerrar mini y reabrir)
+    }
+
+    // [HLS Quality Discovery] Disparar descubrimiento asíncrono de variantes HLS
+    // para todos los tracks que aún no tienen qualities y tienen URL HLS.
+    // Cuando acaba, actualiza el track en el state → Móvil y TV se reconstruyen.
+    if (nextTracks.isNotEmpty) {
+      _scheduleHlsDiscovery(nextTracks);
+    }
+  }
+
+  /// Descubre variantes HLS para los tracks que llegan sin `qualities`.
+  /// Se ejecuta en background (unawaited) sin bloquear la UI.
+  void _scheduleHlsDiscovery(List<VideoTrackOption> tracks) {
+    for (int i = 0; i < tracks.length; i++) {
+      final track = tracks[i];
+      if (track.qualities.isEmpty && HlsVariantParser.isHlsUrl(track.url)) {
+        _discoverHlsVariants(track, i);
+      }
+    }
+  }
+
+  Future<void> _discoverHlsVariants(VideoTrackOption track, int index) async {
+    try {
+      final variants = await HlsVariantParser.parseFromUrl(
+        track.url,
+        headers: track.headers.isEmpty ? null : track.headers,
+      );
+      if (variants.isEmpty) return;
+      if (!mounted) return;
+      // Actualizar el track en la lista actual del state (puede haber cambiado)
+      final currentTracks = state.availableTracks;
+      final updatedTracks = currentTracks.map((t) {
+        // Matching por URL para ser robusto ante cambios de índice
+        if (t.url == track.url && t.qualities.isEmpty) {
+          return t.copyWith(qualities: variants);
+        }
+        return t;
+      }).toList();
+      // Solo notificar si algo cambió (evitar rebuilds innecesarios)
+      final changed = updatedTracks.any((t) => t.qualities.isNotEmpty) &&
+          currentTracks.any((t) => t.url == track.url && t.qualities.isEmpty);
+      if (changed) {
+        try {
+          state = state.copyWith(availableTracks: updatedTracks);
+          debugPrint('[HlsVariants] Discovered ${variants.length} variants for ${track.label}');
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[HlsVariants] Error discovering variants for ${track.label}: $e');
     }
   }
 

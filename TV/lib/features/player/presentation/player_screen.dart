@@ -3437,6 +3437,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         platform.setProperty('msg-level', 'all=error');
         platform.setProperty('cache', 'yes');
         platform.setProperty('cache-on-disk', 'no');
+        platform.setProperty('cache-secs', '90');
         
         platform.setProperty('demuxer-max-bytes', pcfg.demuxerMaxBytes);
         platform.setProperty('demuxer-readahead-secs', pcfg.demuxerReadaheadSecs.toString());
@@ -3449,7 +3450,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         // Colch�n de audio estable (5s)
         platform.setProperty('audio-buffer', '${pcfg.audioBufferSecFor(kIsWeb)}'); 
         platform.setProperty('volume-max', '200');
-        platform.setProperty('cache-pause', 'yes'); 
+        platform.setProperty('cache-pause', 'yes');
+        platform.setProperty('cache-pause-wait', '2'); 
         
         // Bloque de lectura equilibrado
         platform.setProperty('stream-buffer-size', pcfg.streamBufferSizeFor(kIsWeb)); 
@@ -3459,7 +3461,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
         platform.setProperty('tls-verify', 'no');
         
         // Suavizamos el parseo para evitar corrupci�n visual en el arranque
-        platform.setProperty('demuxer-lavf-o', 'probesize=5000000,analyzeduration=5000000,seek2any=1');
+        platform.setProperty('demuxer-lavf-o', 'probesize=5000000,analyzeduration=5000000,seek2any=1,http_persistent=1');
         platform.setProperty('user-agent', finalHeaders['User-Agent'] ?? 'Mozilla/5.0');
 
         if (finalHeaders.containsKey('Referer')) {
@@ -3961,6 +3963,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // layouts de escritorio en pantallas m�viles durante transiciones.
     _isMobileDevice = ResponsiveUtils.isTactic(context);
     final settings = ref.watch(settingsProvider);
+
+    // Sincronizar variantes HLS descubiertas centralmente en activePlayerProvider
+    ref.listen<List<VideoTrackOption>>(
+      activePlayerProvider.select((s) => s.availableTracks),
+      (prev, next) {
+        if (!mounted || next.isEmpty) return;
+        final currentUrl = _currentStreamUrl;
+        final updatedTrack = next.firstWhereOrNull((t) => t.url == currentUrl);
+        if (updatedTrack != null && updatedTrack.qualities.isNotEmpty && _qualityOptions.isEmpty) {
+          _applyTrackQualityOptions(updatedTrack);
+        }
+      },
+    );
 
     // Senior Session Sync: lista de episodios al provider global (igual que
     // Movil/Web). Sin esto el historial guardaba "T1:E1" sin t�tulo en TV:

@@ -195,4 +195,60 @@ void main() {
     expect(merged.progress, 0.42);
     expect(merged.year, 1989);
   });
+
+  test(
+      'al fusionar un resultado con sources vacías con otro que tiene sources, la fuente primaria original se conserva',
+      () {
+    final onlyPelis = SearchResult(
+      title: 'Los Picapiedra',
+      url: 'https://onlypelis.com/pelicula/los-picapiedra/',
+      source: 'OnlyPelis',
+      quality: 'Película',
+      thumbnail: 'https://img.com/poster.jpg',
+      year: 1994,
+      kind: 'movie',
+      sources: const [], // Vino sin sources anidadas desde el stream
+    );
+
+    final cliver = SearchResult(
+      title: 'Los Picapiedra',
+      url: 'https://cliver.mom/13601-los-picapiedra.html',
+      source: 'Cliver',
+      quality: 'Película',
+      thumbnail: 'https://img.com/cliver.jpg',
+      year: 1994,
+      kind: 'movie',
+      sources: const [
+        SourceItem(
+          source: 'Cliver',
+          url: 'https://cliver.mom/13601-los-picapiedra.html',
+          quality: 'Película',
+        ),
+      ],
+    );
+
+    final cineHD = SearchResult(
+      title: 'Los Picapiedra',
+      url: 'https://cinehdplus.org/pelicula-204680/los-picapiedra',
+      source: 'CineHDPlus',
+      quality: 'Película HD',
+      thumbnail: '',
+      year: null,
+      kind: 'movie',
+      sources: const [
+        SourceItem(
+          source: 'CineHDPlus',
+          url: 'https://cinehdplus.org/pelicula-204680/los-picapiedra',
+          quality: 'Película HD',
+        ),
+      ],
+    );
+
+    final merged = deduplicateSearchResults([onlyPelis, cliver, cineHD]);
+
+    expect(merged, hasLength(1));
+    final sources = merged.single.sources;
+    expect(sources.map((s) => s.source), containsAll(['OnlyPelis', 'Cliver', 'CineHDPlus']),
+        reason: 'OnlyPelis no debe desaparecer cuando llega con sources: [] y se fusiona');
+  });
 }

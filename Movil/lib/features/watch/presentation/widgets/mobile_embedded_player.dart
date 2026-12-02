@@ -1125,7 +1125,20 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                   top: BorderSide(color: Colors.white.withValues(alpha: 0.12), width: 0.5),
                 ),
               ),
-              child: StatefulBuilder(
+              child: Consumer(
+                builder: (context, consumerRef, _) {
+                  // Observar el provider para que el sheet se reconstruya cuando
+                  // el discovery HLS asíncrono rellene las qualities del track.
+                  final _sheetActive = consumerRef.watch(activePlayerProvider);
+                  final _sheetTracks = _sheetActive.availableTracks;
+                  final _sheetIdx = _sheetActive.selectedTrackIndex;
+                  final _sheetQualities = (widget.isLive && widget.liveVariants.isNotEmpty)
+                      ? widget.liveVariants
+                      : (_sheetTracks.isEmpty
+                          ? const <QualityOption>[]
+                          : _sheetTracks[_sheetIdx < _sheetTracks.length ? _sheetIdx : 0].qualities);
+
+                return StatefulBuilder(
                 builder: (context, setSheetState) {
                   return SafeArea(
                     // Con calidad/audio/subs/servidores/episodios/volumen la
@@ -1178,7 +1191,7 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                           ),
 
                           // Calidad de video (mismo dato que usa el player grande).
-                          if (_currentQualities.length > 1)
+                          if (_sheetQualities.length > 1)
                             _settingsTile(
                               bottomSheetContext,
                               icon: AurisIcons.hd,
@@ -1334,6 +1347,8 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
                       ),
                     ),
                   );
+                },
+              );
                 },
               ),
             ),

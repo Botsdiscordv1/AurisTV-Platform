@@ -475,7 +475,7 @@ class _LibraryMediaCard extends ConsumerWidget {
   String _getDisplayCategory(FavoriteItem item) {
     final source = item.source.toLowerCase();
     // Senior Fix: Hints para identificar el servidor de procedencia
-    const kdramaHints = ['tudorama', 'doramasyt', 'doramasmp4', 'pandrama'];
+    const kdramaHints = ['tudorama', 'doramasyt', 'doramasmp4', 'pandrama', 'doramashoy'];
     const animeHints = ['jkanime', 'animeav1', 'aniyae', 'animelatino', 'fiuzidragon', 'animed23', 'animejara', 'katanime', 'animegratis'];
     const movieHints = ['gnula', 'gnulahd'];
 

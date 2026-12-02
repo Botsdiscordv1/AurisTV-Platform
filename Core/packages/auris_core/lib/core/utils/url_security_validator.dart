@@ -40,6 +40,9 @@ class UrlSecurityValidator {
     'lamovie',
     'repelishd',
     'cuevana',
+    'cinehdplus',
+    'cinehd',
+    'cliver',
     
     // K-Drama sources
     'tudorama',
@@ -47,6 +50,7 @@ class UrlSecurityValidator {
     'doramasmp4',
     'pandrama',
     'doramaslatinox',
+    'doramashoy',
     
     // Live/PPV sources
     'ppv',

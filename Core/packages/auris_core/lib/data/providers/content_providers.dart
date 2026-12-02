@@ -708,11 +708,17 @@ final discoveredSourcesProvider = Provider.family<List<SearchResult>, Discovered
   final List<SearchResult> searchSources = [];
   final targetSeason = params.season ?? extractSeason(params.title);
 
-  final bool targetIsMovie = params.category.toLowerCase().contains('movie') ||
-      params.category.toLowerCase().contains('pelicula') ||
-      params.kind?.toLowerCase().contains('movie') == true ||
-      params.kind?.toLowerCase().contains('pelicula') == true ||
-      params.type?.toLowerCase().contains('movie') == true;
+  final bool paramsForceSeries = params.kind?.toLowerCase() == 'series' ||
+      params.kind?.toLowerCase() == 'tv' ||
+      params.type?.toLowerCase() == 'series' ||
+      params.type?.toLowerCase() == 'tv';
+
+  final bool targetIsMovie = !paramsForceSeries &&
+      (params.category.toLowerCase().contains('movie') ||
+          params.category.toLowerCase().contains('pelicula') ||
+          params.kind?.toLowerCase().contains('movie') == true ||
+          params.kind?.toLowerCase().contains('pelicula') == true ||
+          params.type?.toLowerCase().contains('movie') == true);
 
   bool isCandidateMovie(SearchResult r) {
     if (isMovieResult(r)) return true;
@@ -720,6 +726,8 @@ final discoveredSourcesProvider = Provider.family<List<SearchResult>, Discovered
     if (k == 'movie') return true;
     final q = (r.quality ?? '').toLowerCase();
     if (q.contains('película') || q.contains('pelicula')) return true;
+    final u = (r.url ?? '').toLowerCase();
+    if (u.contains('/pelicula/') || u.contains('/movie/')) return true;
     return false;
   }
 
@@ -727,11 +735,21 @@ final discoveredSourcesProvider = Provider.family<List<SearchResult>, Discovered
     if (isDiscovered) {
       // 1. Filtro estricto de tipo (película vs serie)
       final rMovie = isCandidateMovie(r);
-      if (targetIsMovie && !rMovie && ((r.kind ?? '').toLowerCase() == 'series' || (r.quality ?? '').toLowerCase().contains('serie'))) {
+      if (targetIsMovie && !rMovie && ((r.kind ?? '').toLowerCase() == 'series' || (r.quality ?? '').toLowerCase().contains('serie') || (r.url ?? '').toLowerCase().contains('/serie/'))) {
         return;
       }
       if (!targetIsMovie && rMovie) {
         return;
+      }
+
+      // 1.1 Filtro por año si ambos disponen de año
+      if (params.year != null && r.year != null) {
+        final yearDiff = (params.year! - r.year!).abs();
+        if (targetIsMovie && yearDiff > 1) {
+          return;
+        } else if (!targetIsMovie && yearDiff > 2) {
+          return;
+        }
       }
 
       // 2. Filtro de URLs de catálogo/listado y títulos de navegación web

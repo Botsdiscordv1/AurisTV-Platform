@@ -187,6 +187,7 @@ class UrlUtils {
     'PelisPedia': 'pp|https://www.pelispedia.li/',
     'RePelisHD': 'rh|https://repelishd.pics/',
     'Cliver': 'cv|https://cliver.mom/',
+    'CineHDPlus': 'ch|https://cinehdplus.org/',
     'TMDB': 'tm|tmdb://',
     'AniList': 'ai|anilist://',
   };
@@ -413,16 +414,15 @@ class UrlUtils {
     try {
       if (token.isEmpty && (slug == null || slug.isEmpty)) return null;
 
-      // 1. Intento rápido: buscar en cache por Token / ID (clave exacta: seguro)
+      // 1. Intento rápido: buscar en cache por Token exacto
       if (token.isNotEmpty) {
         final cachedById = _getFromCache(token);
         if (cachedById != null) return cachedById;
       }
 
       // 2. Desencriptar token auto-contenido si vino en la URL.
-      //    El token manda sobre la caché por slug: el slug es compartido entre
-      //    la ficha (detalles) y el reproductor, así que una entrada vieja del
-      //    slug devolvería la URL del episodio en vez del OP/ED.
+      //    El token manda sobre la caché por slug: el slug puede colisionar
+      //    entre obras homónimas (p. ej. "Los Picapiedra" serie 1960 vs película 1994).
       if (token.isNotEmpty) {
         try {
           var normalized = token;

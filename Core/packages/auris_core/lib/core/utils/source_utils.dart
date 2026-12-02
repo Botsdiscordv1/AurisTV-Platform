@@ -1,4 +1,4 @@
-﻿import '../../data/models/server/search_result.dart';
+import '../../data/models/server/search_result.dart';
 import '../../data/models/media_item.dart';
 
 
@@ -102,7 +102,9 @@ String simplifySourceName(String name) {  final l = name.toLowerCase();
   if (l.contains('tudorama')) return 'TDM';
   if (l.contains('latinoyt')) return 'LYT';
   if (l.contains('veranime')) return 'VAE';
+  if (l.contains('cinehdplus') || l.contains('cinehd')) return 'CHD';
   if (l.contains('cliver')) return 'CVR';
+  if (l.contains('doramashoy')) return 'DRH';
   return name.toUpperCase();
 }
 
@@ -122,8 +124,10 @@ const Map<String, int> _sourceDisplayOrder = {
   'TDM': 13,
   'LYT': 14,
   'VAE': 15,
-  'CVR': 17,
   'GHD': 16,
+  'CHD': 17,
+  'CVR': 18,
+  'DRH': 19,
 };
 
 int sourceDisplayRank(String source) {
