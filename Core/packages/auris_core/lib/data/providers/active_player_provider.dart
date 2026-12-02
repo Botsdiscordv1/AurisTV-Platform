@@ -806,15 +806,10 @@ class ActivePlayerNotifier extends StateNotifier<ActivePlayerState> {
         final String pref = settings.preferredLanguage.toLowerCase();
         final String targetType = pref == 'latino' ? 'DUB' : (pref == 'castellano' ? 'CAST' : 'SUB');
 
-        final latIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'DUB');
-        final castIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'CAST');
-        final subIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'SUB');
-
-        if (targetType == 'DUB' && latIdx >= 0) idx = latIdx;
-        else if (targetType == 'CAST' && castIdx >= 0) idx = castIdx;
-        else if (subIdx >= 0) idx = subIdx;
-        else if (latIdx >= 0) idx = latIdx;
-        else if (castIdx >= 0) idx = castIdx;
+        // pickTrackIndexByLanguage prefiere las pistas directas: sin esto,
+        // si el primer `indexWhere` caía en un embed (llegó primero), el
+        // cambio de episodio abría la página del embed en vez del HLS/MP4.
+        idx = pickTrackIndexByLanguage(tracks, targetType);
 
         streamUrl = tracks[idx].url;
         headers = tracks[idx].headers;

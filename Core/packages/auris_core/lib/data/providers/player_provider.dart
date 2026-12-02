@@ -317,13 +317,20 @@ final extractProvider =
   ref.onDispose(() => cancelToken.cancel('Provider disposed'));
   
   final repo = ref.watch(aurisRepositoryProvider);
-  return repo.extractVideo(
+  final result = await repo.extractVideo(
     params.url, 
     params.source, 
     category: params.category, 
     direct: !kIsWeb,
     cancelToken: cancelToken,
   );
+  // Preferir el stream directo sobre los embeds y respetar el idioma: sin
+  // esto el primer embed que llega quedaba fijado en `result.url` y TV/Web
+  // terminaban abriendo la página del embed.
+  final settings = ref.watch(settingsProvider);
+  final String pref = settings.preferredLanguage.toLowerCase();
+  final String targetLang = pref == 'latino' ? 'LAT' : (pref == 'castellano' ? 'CAST' : 'SUB');
+  return rankExtractResult(result, preferredLang: targetLang);
 });
 
 /// Senior Cache: Almacena la extracción del siguiente episodio para carga instantánea.
@@ -383,8 +390,13 @@ class PlayerPreloadController {
           category: category, 
           direct: !kIsWeb
         );
-        
-        ref.read(nextEpisodePreloadProvider.notifier).state = extract;
+        // Igual que en extractProvider: si el preload llega con el embed
+        // primero, al consumirlo se reproduciría el embed en vez del directo.
+        final settings = ref.read(settingsProvider);
+        final String pref = settings.preferredLanguage.toLowerCase();
+        final String targetLang = pref == 'latino' ? 'LAT' : (pref == 'castellano' ? 'CAST' : 'SUB');
+        ref.read(nextEpisodePreloadProvider.notifier).state =
+            rankExtractResult(extract, preferredLang: targetLang);
         ref.read(nextEpisodePreloadTargetProvider.notifier).state =
             (url: nextUrl, episode: nextNum);
         _lastPreloadedUrl = nextUrl;

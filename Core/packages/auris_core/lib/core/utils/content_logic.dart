@@ -8,7 +8,7 @@ import 'source_utils.dart';
 bool isEpisodeUrl(String? url) {
   if (url == null || url.isEmpty) return false;
   final l = url.toLowerCase();
-  return RegExp(r'/episodios?/|/ver/|-\d+x\d+|\b-s\d+e\d+\b|/capitulo/|/episode/').hasMatch(l);
+  return RegExp(r'/episodios?/|/ver/|-\d+x\d+|\b-s\d+e\d+\b|/capitulo/|/episode/|/temporada-\d+/episodio-\d+').hasMatch(l);
 }
 
 /// Convierte una URL de episodio a la URL canónica de la serie principal si es posible
@@ -38,6 +38,12 @@ String cleanSeriesUrl(String url) {
   final latinoYtEp = RegExp(r'(https?://latinoyt\.pro)/episodio/([^/]+?)(?:-temporada-\d+)?-capitulo-\d+/?', caseSensitive: false);
   if (latinoYtEp.hasMatch(url)) {
     return url.replaceAllMapped(latinoYtEp, (m) => '${m.group(1)}/anime/${m.group(2)}/');
+  }
+
+  // 5. LaMovie: /serie/<slug>/temporada-1/episodio-1 -> /serie/<slug>
+  final laMovieEp = RegExp(r'(https?://[^/]+/(?:serie|anime)/[^/]+)/temporada-\d+/episodio-\d+/?', caseSensitive: false);
+  if (laMovieEp.hasMatch(url)) {
+    return url.replaceAllMapped(laMovieEp, (m) => '${m.group(1)}');
   }
 
   return url;

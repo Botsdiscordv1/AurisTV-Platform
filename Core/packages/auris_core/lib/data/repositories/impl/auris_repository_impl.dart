@@ -1042,7 +1042,11 @@ class AurisRepositoryImpl implements AurisRepository {
       baseUrl: ApiEndpoints.baseUrlForSource(source, category),
       cancelToken: cancelToken,
     );
-    return ExtractResult.fromJson(response.data as Map<String, dynamic>);
+    // El extract clásico también devuelve los embeds primero: se reordena para
+    // que `url` apunte al stream directo si existe (ver rankExtractResult).
+    return rankExtractResult(
+      ExtractResult.fromJson(response.data as Map<String, dynamic>),
+    );
   }
 
   @override
@@ -1106,7 +1110,10 @@ class AurisRepositoryImpl implements AurisRepository {
     } catch (e) {
       debugPrint('[SSE] No se pudo abrir el stream ($e); fallback a /api/extract');
       if (!requestToken.isCancelled) {
-        yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
+        yield rankExtractResult(
+          await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken),
+          preferredLang: preferredLang ?? '',
+        );
       }
       return;
     }
@@ -1114,23 +1121,29 @@ class AurisRepositoryImpl implements AurisRepository {
     final stream = response.data?.stream;
     if (stream == null) {
       debugPrint('[SSE] Respuesta sin stream; fallback a /api/extract');
-      yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
+      yield rankExtractResult(
+          await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken),
+          preferredLang: preferredLang ?? '',
+        );
       return;
     }
 
     final List<VideoTrackOption> accumulatedTracks = [];
     final Map<String, int> trackIndexByUrl = {};
-    String? primaryUrl;
-    Map<String, String> primaryHeaders = const {};
-    List<QualityOption> primaryQualities = const [];
     String? serverError;
     bool finished = false;
 
-    ExtractResult snapshot() => ExtractResult(
-          url: primaryUrl ?? '',
-          headers: primaryHeaders,
-          tracks: List.unmodifiable(accumulatedTracks),
-          qualities: primaryQualities,
+    // Cada snapshot sale ya ordenado (directo > embed, idioma preferido
+    // primero). Antes "gana el primero": el primer embed que llegaba quedaba
+    // fijado en `url` para siempre y las plataformas nunca reabrían con el
+    // stream directo que llegaba después.
+    ExtractResult snapshot() => rankExtractResult(
+          ExtractResult(
+            url: '',
+            headers: const {},
+            tracks: List.unmodifiable(accumulatedTracks),
+          ),
+          preferredLang: preferredLang ?? '',
         );
 
     bool registerTrack(Map<String, dynamic> json) {
@@ -1149,11 +1162,6 @@ class AurisRepositoryImpl implements AurisRepository {
       }
       trackIndexByUrl[track.url] = accumulatedTracks.length;
       accumulatedTracks.add(track);
-      if (primaryUrl == null) {
-        primaryUrl = track.url;
-        primaryHeaders = track.headers;
-        primaryQualities = track.qualities;
-      }
       return true;
     }
 
@@ -1236,7 +1244,10 @@ class AurisRepositoryImpl implements AurisRepository {
     if (accumulatedTracks.isEmpty) {
       if (requestToken.isCancelled) return;
       debugPrint('[SSE] Sin pistas (error=${serverError ?? 'ninguno'}, done=$finished); fallback a /api/extract');
-      yield await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken);
+      yield rankExtractResult(
+          await extractVideo(url, source, category: category, direct: direct, cancelToken: cancelToken),
+          preferredLang: preferredLang ?? '',
+        );
     }
   }
 

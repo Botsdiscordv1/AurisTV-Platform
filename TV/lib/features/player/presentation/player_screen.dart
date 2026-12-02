@@ -2343,21 +2343,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> with WidgetsBinding
     // Mapeo de preferencia a tipo de track t�cnico
     final String targetType = pref == 'latino' ? 'DUB' : (pref == 'castellano' ? 'CAST' : 'SUB');
 
-    final latIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'DUB');
-    final castIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'CAST');
-    final subIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'SUB');
-
-    // 1. Intentar coincidir con la preferencia exacta
-    if (targetType == 'DUB' && latIdx >= 0) return latIdx;
-    if (targetType == 'CAST' && castIdx >= 0) return castIdx;
-    if (targetType == 'SUB' && subIdx >= 0) return subIdx;
-
-    // 2. Fallback Senior: Si la preferencia no est� disponible (ej: no hay DUB a�n), 
-    // siempre priorizamos SUB antes que cualquier otra cosa para asegurar contenido.
-    if (subIdx >= 0) return subIdx;
-
-    // 3. Last Resort: La primera pista que responda (normalmente el servidor original)
-    return latIdx >= 0 ? latIdx : (castIdx >= 0 ? castIdx : 0);
+    // Senior Embed Fix: prefiere las pistas directas (HLS/MP4). Los embeds
+    // llegan primero en el SSE y, aunque TV puede abrirlos en WebView, el
+    // stream directo reproduce directo y en el idioma pedido.
+    return pickTrackIndexByLanguage(tracks, targetType);
   }
 
   /// Senior Quality Fix: Aplica las calidades de la pista seleccionada y resetea

@@ -86,15 +86,9 @@ class PlayerSessionNotifier extends ActivePlayerNotifier {
         final String pref = settings.preferredLanguage.toLowerCase();
         final String targetType = pref == 'latino' ? 'DUB' : (pref == 'castellano' ? 'CAST' : 'SUB');
 
-        final latIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'DUB');
-        final castIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'CAST');
-        final subIdx = tracks.indexWhere((t) => trackQualityType(t.quality) == 'SUB');
-
-        if (targetType == 'DUB' && latIdx >= 0) idx = latIdx;
-        else if (targetType == 'CAST' && castIdx >= 0) idx = castIdx;
-        else if (subIdx >= 0) idx = subIdx;
-        else if (latIdx >= 0) idx = latIdx;
-        else if (castIdx >= 0) idx = castIdx;
+        // Prefiere las pistas directas: un embed no es reproducible por el
+        // motor nativo aunque coincida con el idioma preferido.
+        idx = pickTrackIndexByLanguage(tracks, targetType);
 
         streamUrl = tracks[idx].url;
         headers = tracks[idx].headers;
