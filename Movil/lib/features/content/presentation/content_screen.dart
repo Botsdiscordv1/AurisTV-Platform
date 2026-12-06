@@ -1578,7 +1578,7 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
     if (playUrl == null || playUrl.isEmpty) return;
     
     final hist = ref.read(playbackHistoryStateProvider.notifier).getProgress(widget.title, currentSeason, epNum?.toString() ?? '1');
-    final epThumb = currentSource.thumbnail ?? '';
+    final epThumb = (widget.result?.thumbnail?.isNotEmpty == true ? widget.result!.thumbnail! : null) ?? currentSource.thumbnail ?? '';
     final posterParam = '&title=${Uri.encodeComponent(state.seasonTitle ?? widget.title)}&posterUrl=${Uri.encodeComponent(epThumb)}&bannerUrl=${Uri.encodeComponent(heroBanner ?? '')}&logoUrl=${Uri.encodeComponent(detailData?.logo ?? '')}';
     final meta = _effectivePlayerMeta(isMovieCategory);
     
@@ -2100,15 +2100,26 @@ class _ContentScreenState extends ConsumerState<ContentScreen> {
     final bool isTablet = ResponsiveUtils.isTablet(context) || (width >= 768 && width < 1024);
     final bool isMobilePortrait = isPortrait && !isDesktop && !isTablet && width < 768;
 
+    final String? detailPoster = detailData is AnimeDetail
+        ? detailData.poster
+        : (detailData is MovieDetail ? detailData.poster : null);
+    final String resolvedBackdrop = DetailBackdropResolver.resolve(
+      detail: detailData,
+      bannerParam: widget.banner,
+      sourceBanner: activeSources.isNotEmpty ? activeSources.first.banner : null,
+      season: currentSeason,
+    );
+    final String heroImageRaw = isMobilePortrait
+        ? (detailPoster?.isNotEmpty == true
+            ? detailPoster!
+            : (currentSource?.thumbnail?.isNotEmpty == true
+                ? currentSource!.thumbnail!
+                : (widget.result?.thumbnail?.isNotEmpty == true ? widget.result!.thumbnail! : resolvedBackdrop)))
+        : resolvedBackdrop;
     final heroBanner = ApiEndpoints.proxyImage(
-      DetailBackdropResolver.resolve(
-        detail: detailData,
-        bannerParam: widget.banner,
-        sourceBanner: activeSources.isNotEmpty ? activeSources.first.banner : null,
-        season: currentSeason,
-      ),
-      width: 1920,
-      height: 1080,
+      heroImageRaw,
+      width: isMobilePortrait ? 1000 : 1920,
+      height: isMobilePortrait ? 1500 : 1080,
     );
 
     final historyAsync = ref.watch(playbackHistoryStateProvider);

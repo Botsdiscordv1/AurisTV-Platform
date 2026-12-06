@@ -3591,13 +3591,25 @@ void _openPlayer(PlayerRequest player) {
 
       final certification = detailData != null ? ((detailData is MovieDetail ? (detailData as MovieDetail).certification : (detailData is AnimeDetail ? (detailData as AnimeDetail).certification : null)) ?? 'NR') : 'NR';
 
+      final bool isMobilePortraitWeb = isMobile && MediaQuery.of(context).orientation == Orientation.portrait;
+      final String? detailPoster = detailData is AnimeDetail
+          ? detailData.poster
+          : (detailData is MovieDetail ? detailData.poster : null);
+      final String resolvedBackdrop = DetailBackdropResolver.resolve(
+        detail: detailData,
+        bannerParam: widget.banner,
+        sourceBanner: activeSources.isNotEmpty ? activeSources.first.banner : null,
+        season: currentSeason,
+      );
+      final String heroImageRaw = isMobilePortraitWeb
+          ? (detailPoster?.isNotEmpty == true
+              ? detailPoster!
+              : (currentSource?.thumbnail?.isNotEmpty == true
+                  ? currentSource!.thumbnail!
+                  : (widget.result?.thumbnail?.isNotEmpty == true ? widget.result!.thumbnail! : resolvedBackdrop)))
+          : resolvedBackdrop;
       final heroBanner = ApiEndpoints.proxyImage(
-        DetailBackdropResolver.resolve(
-          detail: detailData,
-          bannerParam: widget.banner,
-          sourceBanner: activeSources.isNotEmpty ? activeSources.first.banner : null,
-          season: currentSeason,
-        ),
+        heroImageRaw,
         highQuality: true,
       );
 
