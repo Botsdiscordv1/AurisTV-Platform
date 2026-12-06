@@ -320,6 +320,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   WideContentItem _wideItemFromMedia(MediaItem m, {Widget? badgeOverlay}) {
     final bool isMovieish = m.type == MediaType.movie || m.card?.kind == 'movie_anime';
     final bool isHomeInicio = ref.read(homeCategoryProvider) == 'inicio';
+    final Widget? effectiveBadge = badgeOverlay ??
+        (m.episode != null && m.episode! > 0
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'Ep ${m.episode}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              )
+            : null);
     return WideContentItem(
       id: m.id,
       title: m.title,
@@ -332,7 +350,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       isBannerFallback: m.isBannerFallback,
       subtitle: isHomeInicio ? null : m.subtitle,
       rating: formatRating(m.rating),
-      badgeOverlay: badgeOverlay,
+      badgeOverlay: effectiveBadge,
       originalItem: m,
     );
   }

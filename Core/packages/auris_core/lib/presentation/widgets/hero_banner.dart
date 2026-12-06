@@ -1184,23 +1184,25 @@ class _HeroBannerState extends ConsumerState<HeroBanner> with WidgetsBindingObse
                 ),
               ),
             ),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white38, width: 1.0),
-                borderRadius: BorderRadius.circular(2),
-              ),
-              child: const Text(
-                'HDR',
-                style: TextStyle(
-                  fontFamily: 'NetflixSans',
-                  color: Colors.white70,
-                  fontSize: 10.0,
-                  fontWeight: FontWeight.w700,
+            if (!context.useMobileLayout) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.white38, width: 1.0),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const Text(
+                  'HDR',
+                  style: TextStyle(
+                    fontFamily: 'NetflixSans',
+                    color: Colors.white70,
+                    fontSize: 10.0,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
 

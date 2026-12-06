@@ -168,7 +168,7 @@ class EditorialItem {
         num value => value.toInt(),
         _ => null,
       },
-      episode: switch (json['episode']) {
+      episode: switch (json['episode'] ?? json['episodeNumber']) {
         num value => value.toInt(),
         _ => null,
       },

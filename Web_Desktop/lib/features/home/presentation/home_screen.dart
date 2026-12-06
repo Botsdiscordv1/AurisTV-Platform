@@ -221,17 +221,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  WideContentItem _wideItemFromMedia(MediaItem m, {Widget? badgeOverlay}) => WideContentItem(
-        id: m.id,
-        title: m.title,
-        imageUrl: m.bannerUrl ?? m.posterUrl,
-        logoUrl: m.logoUrl,
-        isBannerFallback: m.isBannerFallback,
-        subtitle: m.subtitle,
-        rating: formatRating(m.rating),
-        badgeOverlay: badgeOverlay,
-        originalItem: m,
-      );
+  WideContentItem _wideItemFromMedia(MediaItem m, {Widget? badgeOverlay}) {
+    final Widget? effectiveBadge = badgeOverlay ??
+        (m.episode != null && m.episode! > 0
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'Ep ${m.episode}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              )
+            : null);
+    return WideContentItem(
+      id: m.id,
+      title: m.title,
+      imageUrl: m.bannerUrl ?? m.posterUrl,
+      logoUrl: m.logoUrl,
+      isBannerFallback: m.isBannerFallback,
+      subtitle: m.subtitle,
+      rating: formatRating(m.rating),
+      badgeOverlay: effectiveBadge,
+      originalItem: m,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

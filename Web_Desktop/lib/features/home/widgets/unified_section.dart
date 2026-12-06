@@ -91,6 +91,22 @@ class UnifiedSection extends StatelessWidget {
         airingAt: m.airingAt!,
         aired: m.aired
       );
+    } else if (m.episode != null && m.episode! > 0) {
+      badgeOverlay = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.75),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          'Ep ${m.episode}',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
     }
 
     final bool isMovieish = isMovieLike(m.type.name, m.title, m.playbackHistory?.durationInMilliseconds);

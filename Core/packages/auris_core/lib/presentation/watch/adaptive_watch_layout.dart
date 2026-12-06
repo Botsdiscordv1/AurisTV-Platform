@@ -106,8 +106,13 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
       aspectRatio: stageHeight > 0 ? width / stageHeight : 16 / 9,
       child: widget.playerWidget,
     );
-    if (art == null) return player;
 
+    // Un SOLO tipo de contenedor para los dos modos del ajuste: el halo va
+    // siempre en la lista, aunque su slot esté vacío. Si al apagar el modo
+    // ambiente se devolviera el `AspectRatio` suelto, el reproductor cambiaría
+    // de tipo en el árbol, su `State` (motor + platform view) se recrearía y
+    // `dispose()` pararía el stream: el vídeo se cortaría al tocar el
+    // interruptor. Mismo truco que la rama de escritorio.
     final double playerHeight = stageHeight;
     final double spill = AmbientGlow.bleed;
     return Stack(
@@ -118,9 +123,9 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
           right: -AmbientGlow.bleed,
           top: 0,
           height: playerHeight + spill,
-          // El slot del halo se conserva en fullscreen (vacío) para no mover
-          // al reproductor de índice dentro del `Stack`.
-          child: full
+          // El slot del halo se conserva vacío en fullscreen y sin arte para
+          // no mover al reproductor de índice dentro del `Stack`.
+          child: (art == null || full)
               ? const SizedBox.shrink()
               : IgnorePointer(
             // Mismo tratamiento que la capa de escritorio: el color se disuelve
@@ -481,8 +486,15 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
           ],
         );
 
-        final String? ambientArtUrl = widget.ambientArtUrl;
-        if (!usePageAmbient || ambientArtUrl == null) return body;
+        // En escritorio el wrapper de ambiente es SIEMPRE la raíz, aunque el
+        // ajuste esté apagado o estemos en teatro/pantalla completa: el hueco
+        // del halo queda vacío pero su slot se conserva. Si se alternara entre
+        // `body` y este `Stack`, el reproductor cambiaría de slot, su `State`
+        // se recrearía y el navegador volvería a insertar el `<video>` en el
+        // DOM (el vídeo se pausa) al tocar el interruptor.
+        if (!isDesktopWeb) return body;
+        // Arte que alimenta el halo de página: `null` cuando no toca pintar.
+        final String? pageArt = usePageAmbient ? widget.ambientArtUrl : null;
 
         // Geometría del reproductor en escritorio (misma cuenta que
         // `playerEstimatedHeight`): padding horizontal de 24 px, vertical de 4
@@ -508,6 +520,7 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
         final double ambientHeight =
             topBarHeight + vPadding + playerHeight + bottomSpill;
         assert(() {
+          if (pageArt == null) return true;
           debugPrint('[AMBIENT] rect h=${ambientHeight.toStringAsFixed(1)} '
               '(topBar=${topBarHeight.toStringAsFixed(0)} padV=$vPadding '
               'playerH=${playerHeight.toStringAsFixed(1)} spill=$bottomSpill) '
@@ -535,45 +548,49 @@ class _AdaptiveWatchLayoutState extends State<AdaptiveWatchLayout> {
                   right: -AmbientGlow.bleed,
                   top: top,
                   height: ambientHeight,
-                  child: IgnorePointer(
-                    // El ambiente se disuelve hacia el fondo con una máscara de
-                    // alfa (`dstIn`): no hay ninguna capa de color encima, así
-                    // que el color se apaga en vez de quedar tapado (eso era lo
-                    // que producía la banda/hueco bajo el reproductor).
-                    //
-                    // `RepaintBoundary` fuerza una capa propia y la máscara se
-                    // aplica a esa textura ya compuesta, no al `ImageFiltered`
-                    // interno del arte: es lo que evita el fallo de CanvasKit al
-                    // combinar `ShaderMask` + `ImageFiltered`.
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (Rect bounds) {
-                        final double h = bounds.height;
-                        final double fadeStart = h <= ambientFade
-                            ? 0.0
-                            : (h - ambientFade) / h;
-                        return LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: const [
-                            Color(0xFFFFFFFF),
-                            Color(0xFFFFFFFF),
-                            Color(0x00FFFFFF),
-                          ],
-                          stops: [0.0, fadeStart, 1.0],
-                        ).createShader(bounds);
-                      },
-                      child: RepaintBoundary(
-                        // `AmbientGlow` escala el arte 1.12× y lo desenfoca
-                        // (sigma 48), así que pinta fuera de su caja: el
-                        // recorte mantiene el ambiente dentro del rectángulo
-                        // calculado.
-                        child: ClipRect(
-                          child: AmbientGlow(imageUrl: ambientArtUrl),
-                        ),
-                      ),
-                    ),
-                  ),
+                  // El slot del halo va siempre en la lista (vacío cuando no
+                  // toca pintar) para no mover al reproductor de índice.
+                  child: pageArt != null
+                      ? IgnorePointer(
+                          // El ambiente se disuelve hacia el fondo con una máscara de
+                          // alfa (`dstIn`): no hay ninguna capa de color encima, así
+                          // que el color se apaga en vez de quedar tapado (eso era lo
+                          // que producía la banda/hueco bajo el reproductor).
+                          //
+                          // `RepaintBoundary` fuerza una capa propia y la máscara se
+                          // aplica a esa textura ya compuesta, no al `ImageFiltered`
+                          // interno del arte: es lo que evita el fallo de CanvasKit al
+                          // combinar `ShaderMask` + `ImageFiltered`.
+                          child: ShaderMask(
+                            blendMode: BlendMode.dstIn,
+                            shaderCallback: (Rect bounds) {
+                              final double h = bounds.height;
+                              final double fadeStart = h <= ambientFade
+                                  ? 0.0
+                                  : (h - ambientFade) / h;
+                              return LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: const [
+                                  Color(0xFFFFFFFF),
+                                  Color(0xFFFFFFFF),
+                                  Color(0x00FFFFFF),
+                                ],
+                                stops: [0.0, fadeStart, 1.0],
+                              ).createShader(bounds);
+                            },
+                            child: RepaintBoundary(
+                              // `AmbientGlow` escala el arte 1.12× y lo desenfoca
+                              // (sigma 48), así que pinta fuera de su caja: el
+                              // recorte mantiene el ambiente dentro del rectángulo
+                              // calculado.
+                              child: ClipRect(
+                                child: AmbientGlow(imageUrl: pageArt),
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
                 Positioned.fill(child: child!),
               ],

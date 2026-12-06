@@ -206,6 +206,16 @@ class SectionComposer {
       }
     }
 
+    final int newEpIdx = composed.indexWhere(
+      (s) => s.id == 'new_episodes' || s.title.toLowerCase() == 'episodios nuevos',
+    );
+    if (newEpIdx > 0) {
+      final newEpSection = composed.removeAt(newEpIdx);
+      final int cwIdx = composed.indexWhere((s) => s.type == HomeSectionType.continueWatching);
+      final int insertAt = cwIdx >= 0 ? cwIdx + 1 : 0;
+      composed.insert(insertAt, newEpSection);
+    }
+
     return composed;
   }
 
