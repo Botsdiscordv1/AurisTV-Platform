@@ -460,6 +460,21 @@ List<HomeLayoutSection> _replaceTop10WithEndpoint(
   }).toList();
 }
 
+final Map<String, ({DateTime ts, List<ComposedHomeSection> sections})> _homeMemoryCache = {};
+const Duration _homeMemoryCacheTtl = Duration(minutes: 5);
+
+List<ComposedHomeSection>? getCachedHomeLayout(WidgetRef ref, String category) {
+  final authState = ref.read(authProvider);
+  final String userId = authState?.activeProfileId ?? authState?.id ?? 'guest_profile';
+  final mem = _homeMemoryCache['personalized_home_${userId}_$category'];
+  if (mem != null &&
+      mem.sections.isNotEmpty &&
+      DateTime.now().difference(mem.ts) < _homeMemoryCacheTtl) {
+    return mem.sections;
+  }
+  return null;
+}
+
 final homeLayoutProvider = StreamProvider<List<ComposedHomeSection>>((ref) async* {
   final currentCategory = ref.watch(homeCategoryProvider);
   final repo = ref.watch(aurisRepositoryProvider);
@@ -467,6 +482,14 @@ final homeLayoutProvider = StreamProvider<List<ComposedHomeSection>>((ref) async
   final String userId = authState?.activeProfileId ?? authState?.id ?? 'guest_profile';
   final box = Hive.box('home_cache');
   final cacheKey = 'personalized_home_${userId}_$currentCategory';
+
+  final memCached = _homeMemoryCache[cacheKey];
+  if (memCached != null &&
+      memCached.sections.isNotEmpty &&
+      DateTime.now().difference(memCached.ts) < _homeMemoryCacheTtl) {
+    yield memCached.sections;
+    return;
+  }
 
   if (currentCategory == 'live') {
     // Fuente primaria: catálogo de eventos en vivo de lacancha.tv. Si hay
@@ -639,8 +662,15 @@ final homeLayoutProvider = StreamProvider<List<ComposedHomeSection>>((ref) async
   if (cachedData != null) {
     try {
       final homeResponse = HomeResponse.fromJson(Map<String, dynamic>.from(cachedData as Map));
-      addUniqueSections(_mapResponseToLayout(homeResponse, currentCategory));
-      yield SectionComposer.compose(rawSections);
+      final mapped = _mapResponseToLayout(homeResponse, currentCategory);
+      final needsNewEp = currentCategory == 'animes' || currentCategory == 'kdramas' || currentCategory == 'inicio';
+      final hasNewEp = mapped.any((s) => (s.title ?? '').toLowerCase().startsWith('episodios nuevos'));
+      if (needsNewEp && !hasNewEp) {
+        await box.delete(cacheKey);
+      } else {
+        addUniqueSections(mapped);
+        yield SectionComposer.compose(rawSections);
+      }
     } catch (_) {}
   }
 
@@ -708,19 +738,27 @@ final homeLayoutProvider = StreamProvider<List<ComposedHomeSection>>((ref) async
       rawSections.clear();
       sectionTitles.clear();
       addUniqueSections(combinedInterleaved);
-      yield SectionComposer.compose(rawSections);
+      final composed = SectionComposer.compose(rawSections);
+      if (composed.isNotEmpty) {
+        _homeMemoryCache[cacheKey] = (ts: DateTime.now(), sections: composed);
+      }
+      yield composed;
     } else {
       final List<HomeLayoutSection> finalSections = [];
       final Set<String> finalTitles = {};
-      final interleavedPersonalized = _interleaveCategorySections(personalizedSections);
-      for (final s in interleavedPersonalized) {
+      // Respetar estrictamente el orden de secciones enviado por el servidor.
+      for (final s in personalizedSections) {
         if (s.title != null && finalTitles.add(_normalizeSectionTitle(s.title))) finalSections.add(s);
         else if (s.type == HomeSectionType.continueWatching) finalSections.add(s);
       }
       for (final s in rawSections) {
         if (s.title != null && !finalTitles.contains(_normalizeSectionTitle(s.title))) finalSections.add(s);
       }
-      yield SectionComposer.compose(finalSections);
+      final composed = SectionComposer.compose(finalSections);
+      if (composed.isNotEmpty) {
+        _homeMemoryCache[cacheKey] = (ts: DateTime.now(), sections: composed);
+      }
+      yield composed;
     }
   }
 });
@@ -826,17 +864,7 @@ List<HomeLayoutSection> _mapResponseToLayout(HomeResponse response, String categ
   return layout;
 }
 
-HomeLayoutSection _promoteSectionToWide(HomeLayoutSection sec) {
-  dynamic newData = sec.data;
-  if (sec.data is EditorialRow) {
-    newData = (sec.data as EditorialRow).copyWith(format: SectionPresentation.wide);
-  }
-  return sec.copyWith(
-    presentation: SectionPresentation.wide,
-    serverFormat: 'wide',
-    data: newData,
-  );
-}
+HomeLayoutSection _promoteSectionToWide(HomeLayoutSection sec) => sec;
 
 HomeLayoutSection _promoteSectionToExpandablePoster(HomeLayoutSection sec) {
   dynamic newData = sec.data;
@@ -908,6 +936,47 @@ List<HomeLayoutSection> _interleaveInicioSections(
     }
   }
 
+  // Extraer "Episodios nuevos" de cada pool para Inicio (con etiqueta de categoría)
+  // sin que el loop de armonía (que evita wide contiguos) las descarte.
+  for (final pool in availablePools) {
+    for (int i = 0; i < pool.length; i++) {
+      final sec = pool[i];
+      if ((sec.title ?? '').toLowerCase() == 'episodios nuevos') {
+        pool.removeAt(i);
+        i--;
+        final row = sec.data is EditorialRow ? sec.data as EditorialRow : null;
+        final first = row != null && row.items.isNotEmpty ? row.items.first : null;
+        final rawKind = (first?.card?.kind ?? first?.type.name ?? '').toLowerCase();
+        final src = (first?.source ?? '').toLowerCase();
+        final url = (first?.detailUrl ?? first?.card?.url ?? '').toLowerCase();
+        final isKdrama = rawKind.contains('kdrama') ||
+            src.contains('dorama') ||
+            src.contains('tudorama') ||
+            url.contains('dorama') ||
+            url.contains('tudorama');
+        final tag = isKdrama ? 'KDrama' : 'Anime';
+        final labeledTitle = 'Episodios nuevos ($tag)';
+        if (seenTitles.add(labeledTitle)) {
+          result.add(HomeLayoutSection(
+            type: sec.type,
+            presentation: sec.presentation,
+            title: labeledTitle,
+            data: row != null
+                ? EditorialRow(
+                    title: labeledTitle,
+                    subtitle: row.subtitle,
+                    items: row.items,
+                    badge: row.badge,
+                    format: row.format,
+                    verMas: row.verMas,
+                  )
+                : sec.data,
+          ));
+        }
+      }
+    }
+  }
+
   // Orden inicial de categorías para intercalado
   final List<int> categoryOrder = List.generate(availablePools.length, (i) => i);
   categoryOrder.shuffle(rnd);
@@ -947,7 +1016,7 @@ List<HomeLayoutSection> _interleaveInicioSections(
         final candidate = pool[i];
         final title = candidate.title;
 
-        if (title != null && seenTitles.contains(title)) {
+        if (title != null && title.toLowerCase() != 'episodios nuevos' && seenTitles.contains(title)) {
           pool.removeAt(i);
           i--;
           continue;
@@ -998,7 +1067,7 @@ List<HomeLayoutSection> _interleaveInicioSections(
             final candidate = pool[i];
             final title = candidate.title;
 
-            if (title != null && seenTitles.contains(title)) {
+            if (title != null && title.toLowerCase() != 'episodios nuevos' && seenTitles.contains(title)) {
               pool.removeAt(i);
               i--;
               continue;
@@ -1222,6 +1291,7 @@ MediaItem _mapHomeItemToMediaItem(HomeItem item, String sectionId) {
     rating: item.rating ?? item.score,
     subtitle: resolvedSubtitle,
     year: item.year,
+    episode: item.episode,
     detailUrl: item.detailUrl,
     animeId: item.animeId,
     score: item.score,

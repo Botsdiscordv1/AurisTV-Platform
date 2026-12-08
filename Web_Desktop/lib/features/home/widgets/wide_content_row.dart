@@ -42,6 +42,7 @@ class WideContentRow extends StatefulWidget {
   final List<WideContentItem> items;
   final SectionSeeMore? verMas;
   final void Function(WideContentItem item) onItemTap;
+  final bool showTitleBelow;
 
   const WideContentRow({
     super.key,
@@ -50,6 +51,7 @@ class WideContentRow extends StatefulWidget {
     required this.items,
     this.verMas,
     required this.onItemTap,
+    this.showTitleBelow = false,
   });
 
   @override
@@ -212,29 +214,51 @@ class _WideContentRowState extends State<WideContentRow> with AutomaticKeepAlive
                       separatorBuilder: (_, __) => SizedBox(width: context.useMobileLayout ? 12 : 20),
                       itemBuilder: (context, index) {
                         final item = widget.items[index];
+                        final card = FocusableWideCard(
+                          key: ValueKey('wide_${item.id}_${item.title}'),
+                          title: item.title,
+                          imageUrl: item.imageUrl,
+                          logoUrl: item.logoUrl,
+                          isBannerFallback: item.isBannerFallback,
+                          progress: item.progress,
+                          subtitle: item.subtitle,
+                          subtitle2: item.subtitle2,
+                          favoriteItem: item.favoriteItem,
+                          rating: item.rating,
+                          badgeOverlay: item.badgeOverlay,
+                          showBottomGradient: !widget.showTitleBelow,
+                          width: cardWidth,
+                          height: cardHeight,
+                          aspectRatio: cardAspect,
+                          onTap: () => widget.onItemTap(item),
+                          onDelete: item.onDelete,
+                        );
                         return SizedBox(
                           width: cardWidth,
-                          height: rowHeight,
+                          height: rowHeight + (widget.showTitleBelow ? 42 : 0),
                           child: Padding(
                             padding: EdgeInsets.only(top: focusAllowance),
-                            child: FocusableWideCard(
-                              key: ValueKey('wide_${item.id}_${item.title}'),
-                              title: item.title,
-                              imageUrl: item.imageUrl,
-                              logoUrl: item.logoUrl,
-                              isBannerFallback: item.isBannerFallback,
-                              progress: item.progress,
-                              subtitle: item.subtitle,
-                              subtitle2: item.subtitle2,
-                              favoriteItem: item.favoriteItem,
-                              rating: item.rating,
-                              badgeOverlay: item.badgeOverlay,
-                              width: cardWidth,
-                              height: cardHeight,
-                              aspectRatio: cardAspect,
-                              onTap: () => widget.onItemTap(item),
-                              onDelete: item.onDelete,
-                            ),
+                            child: widget.showTitleBelow
+                                ? Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      card,
+                                      const SizedBox(height: 14),
+                                      Text(
+                                        item.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.92),
+                                          fontSize: isMobile ? 13 : 16,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.15,
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : card,
                           ),
                         );
                       },
@@ -242,13 +266,13 @@ class _WideContentRowState extends State<WideContentRow> with AutomaticKeepAlive
 
                     if (!_canScrollLeft && !_canScrollRight) {
                       return SizedBox(
-                        height: rowHeight,
+                        height: rowHeight + (widget.showTitleBelow ? 42 : 0),
                         child: content,
                       );
                     }
 
                     return SizedBox(
-                      height: rowHeight,
+                      height: rowHeight + (widget.showTitleBelow ? 42 : 0),
                       child: NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           _updateScrollIndicators();

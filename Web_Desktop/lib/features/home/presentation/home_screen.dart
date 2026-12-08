@@ -359,8 +359,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SliverToBoxAdapter(child: SizedBox(height: 6)), // Senior: Espaciado refinado para equilibrio visual
               
               // 2. Contenido dinámico
-              layoutAsync.when(
-                data: (sections) {
+              Builder(
+                builder: (context) {
+                  final sections = layoutAsync.isLoading
+                      ? getCachedHomeLayout(ref, currentCategory)
+                      : layoutAsync.valueOrNull;
+                  if (sections == null) {
+                    if (layoutAsync.hasError) {
+                      return SliverToBoxAdapter(
+                        child: Center(child: Text('Error layout: ${layoutAsync.error}')),
+                      );
+                    }
+                    return SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 12),
+                          ...List.generate(3, (index) => const RowSkeleton()),
+                        ],
+                      ),
+                    );
+                  }
+
                   // Senior Logic: En 'Inicio' limitamos a máximo 3 las secciones con formato póster grande (expandablePoster/posterLarge)
                   final Set<String> allowedExpandableSectionIds = {};
                   if (currentCategory == 'inicio') {
@@ -408,15 +427,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   );
                 },
-                loading: () => SliverToBoxAdapter(
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 12),
-                      ...List.generate(3, (index) => const RowSkeleton()),
-                    ],
-                  ),
-                ),
-                error: (err, _) => SliverToBoxAdapter(child: Center(child: Text('Error layout: $err'))),
               ),
               
               SliverToBoxAdapter(child: SizedBox(height: context.useMobileLayout ? 18 : 32)), // Senior: Espaciado final adaptativo (18/32)

@@ -202,6 +202,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             subtitle: row.subtitle,
             items: row.items.map((m) => _wideItemFromMedia(m)).toList(),
             verMas: row.verMas,
+            showTitleBelow: section.id == 'new_episodes' || row.title.toLowerCase().startsWith('episodios nuevos'),
             onItemTap: (wideItem) => _openDetails(context, wideItem.originalItem as MediaItem, 'inicio'),
           );
         } else {
@@ -473,9 +474,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 const SliverToBoxAdapter(child: LiveCatalogNotice()),
 
               // 2. Contenido dinámico con Server-Driven UI Lite
-              if (currentCategory == 'inicio') 
-                layoutAsync.when(
-                  data: (sections) {
+              Builder(
+                builder: (context) {
+                  final sections = layoutAsync.isLoading
+                      ? getCachedHomeLayout(ref, currentCategory)
+                      : layoutAsync.valueOrNull;
+                  if (sections == null) {
+                    if (layoutAsync.hasError) {
+                      return SliverToBoxAdapter(
+                        child: Center(child: Text('Error layout: ${layoutAsync.error}')),
+                      );
+                    }
+                    return SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 12), // Senior Fix: Separador para el primer skeleton
+                          ...List.generate(3, (index) => const RowSkeleton()),
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (currentCategory == 'inicio') {
                     // Senior Logic: Limitar a máximo 3 la cantidad de expandablePoster en Inicio para mantener la armonía
                     final allowedExpandableSectionIds = <String>{};
                     int expandableCount = 0;
@@ -502,7 +522,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             child: KeyedSubtree(
                               key: isLast ? const ValueKey('target_item') : null,
                               child: _buildSection(
-                                section, 
+                                section,
                                 horizontalPadding,
                                 allowedExpandableSectionIds: allowedExpandableSectionIds,
                               ),
@@ -512,20 +532,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         childCount: sections.length,
                       ),
                     );
-                  },
-                  loading: () => SliverToBoxAdapter(
-                    child: Column(
-                      children: [
-                        const SizedBox(height: 12), // Senior Fix: Separador para el primer skeleton
-                        ...List.generate(3, (index) => const RowSkeleton()),
-                      ],
-                    ),
-                  ),
-                  error: (err, _) => SliverToBoxAdapter(child: Center(child: Text('Error layout: $err'))),
-                )
-              else
-                layoutAsync.when(
-                  data: (sections) => SliverList(
+                  }
+
+                  return SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final section = sections[index];
@@ -540,17 +549,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       },
                       childCount: sections.length,
                     ),
-                  ),
-                  loading: () => SliverToBoxAdapter(
-                    child: Column(
-                      children: [
-                        const SizedBox(height: 12),
-                        ...List.generate(3, (index) => const RowSkeleton()),
-                      ],
-                    ),
-                  ),
-                  error: (err, _) => SliverToBoxAdapter(child: Center(child: Text('Error layout: $err'))),
-                ),
+                  );
+                },
+              ),
               
               SliverToBoxAdapter(child: SizedBox(height: context.useMobileLayout ? 18 : 32)), // Senior: Espaciado final adaptativo (18/32)
             ],

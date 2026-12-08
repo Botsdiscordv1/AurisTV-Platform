@@ -206,14 +206,54 @@ class SectionComposer {
       }
     }
 
-    final int newEpIdx = composed.indexWhere(
-      (s) => s.id == 'new_episodes' || s.title.toLowerCase() == 'episodios nuevos',
-    );
-    if (newEpIdx > 0) {
-      final newEpSection = composed.removeAt(newEpIdx);
+    final List<int> newEpIndices = [];
+    for (int i = 0; i < composed.length; i++) {
+      final s = composed[i];
+      if (s.id == 'new_episodes' || s.title.toLowerCase().startsWith('episodios nuevos')) {
+        newEpIndices.add(i);
+      }
+    }
+    if (newEpIndices.isNotEmpty) {
+      final bool hasMultiple = newEpIndices.length > 1;
+      final List<ComposedHomeSection> newEpSections = [];
+      for (int k = newEpIndices.length - 1; k >= 0; k--) {
+        var sec = composed.removeAt(newEpIndices[k]);
+        if (hasMultiple &&
+            sec.items.isNotEmpty &&
+            !sec.title.contains('(Anime)') &&
+            !sec.title.contains('(KDrama)')) {
+          final first = sec.items.first;
+          final rawKind = (first.card?.kind ?? first.type.name).toLowerCase();
+          final tag = rawKind.contains('kdrama') ? 'KDrama' : 'Anime';
+          final newTitle = 'Episodios nuevos ($tag)';
+          final newData = sec.data is EditorialRow
+              ? EditorialRow(
+                  title: newTitle,
+                  subtitle: (sec.data as EditorialRow).subtitle,
+                  items: (sec.data as EditorialRow).items,
+                  badge: (sec.data as EditorialRow).badge,
+                  format: (sec.data as EditorialRow).format,
+                  verMas: (sec.data as EditorialRow).verMas,
+                )
+              : sec.data;
+          sec = ComposedHomeSection(
+            id: sec.id,
+            type: sec.type,
+            presentation: sec.presentation,
+            title: newTitle,
+            subtitle: sec.subtitle,
+            items: sec.items,
+            sportsItems: sec.sportsItems,
+            brandItems: sec.brandItems,
+            data: newData,
+            badge: sec.badge,
+          );
+        }
+        newEpSections.insert(0, sec);
+      }
       final int cwIdx = composed.indexWhere((s) => s.type == HomeSectionType.continueWatching);
       final int insertAt = cwIdx >= 0 ? cwIdx + 1 : 0;
-      composed.insert(insertAt, newEpSection);
+      composed.insertAll(insertAt, newEpSections);
     }
 
     return composed;

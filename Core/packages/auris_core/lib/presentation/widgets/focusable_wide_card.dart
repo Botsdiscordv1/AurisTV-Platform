@@ -29,6 +29,7 @@ class FocusableWideCard extends ConsumerStatefulWidget {
   final MediaItem? mediaItem;
   final ContentSports? sportsEvent;
   final bool isBannerFallback;
+  final bool showBottomGradient;
 
   const FocusableWideCard({
     super.key,
@@ -43,6 +44,7 @@ class FocusableWideCard extends ConsumerStatefulWidget {
     this.subtitle2,
     this.rating,
     this.badgeOverlay,
+    this.showBottomGradient = true,
     this.width = 340,
     this.height = 191.25,
     this.aspectRatio = 16 / 9,
@@ -398,19 +400,22 @@ class _FocusableWideCardState extends ConsumerState<FocusableWideCard> {
                                     placeholder: (context, url) => Container(color: Colors.white10),
                                     errorWidget: (context, url, error) => Center(child: AurisIcon(AurisIcons.trailer, color: Colors.white24, size: 24)),
                                   );
-                                }),                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                                          colors: [Colors.transparent, Colors.black.withValues(alpha: isSelected ? 0.8 : 0.7)],
-                                          stops: const [0.48, 1.0],
+                                }),                                if (widget.showBottomGradient &&
+                                    (widget.isBannerFallback ||
+                                        (widget.subtitle != null && widget.subtitle!.isNotEmpty)))
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                                            colors: [Colors.transparent, Colors.black.withValues(alpha: isSelected ? 0.8 : 0.7)],
+                                            stops: const [0.48, 1.0],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
                                 if (widget.isBannerFallback) ...[
                                   if (widget.logoUrl != null &&
                                       widget.logoUrl!.isNotEmpty)

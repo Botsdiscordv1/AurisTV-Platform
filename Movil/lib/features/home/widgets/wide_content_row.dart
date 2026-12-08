@@ -42,6 +42,7 @@ class WideContentRow extends StatefulWidget {
   final List<WideContentItem> items;
   final SectionSeeMore? verMas;
   final void Function(WideContentItem item) onItemTap;
+  final bool showTitleBelow;
 
   const WideContentRow({
     super.key,
@@ -50,6 +51,7 @@ class WideContentRow extends StatefulWidget {
     required this.items,
     this.verMas,
     required this.onItemTap,
+    this.showTitleBelow = false,
   });
 
   @override
@@ -213,7 +215,7 @@ class _WideContentRowState extends State<WideContentRow> with AutomaticKeepAlive
                     final double fadeSize = 40 / width;
 
                     return SizedBox(
-                      height: rowHeight, // Senior Fix: Ajustado dinámicamente
+                      height: rowHeight + (widget.showTitleBelow ? 24 : 0), // Senior Fix: Ajustado dinámicamente
                       child: NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           _updateScrollIndicators();
@@ -231,7 +233,7 @@ class _WideContentRowState extends State<WideContentRow> with AutomaticKeepAlive
                           itemBuilder: (context, index) {
                             final item = widget.items[index];
                             
-                            return FocusableWideCard(
+                            final card = FocusableWideCard(
                               key: ValueKey('wide_${item.title}_$index'),
                               title: item.title,
                               imageUrl: item.imageUrl,
@@ -243,11 +245,34 @@ class _WideContentRowState extends State<WideContentRow> with AutomaticKeepAlive
                               favoriteItem: item.favoriteItem,
                               rating: item.rating,
                               badgeOverlay: item.badgeOverlay,
+                              showBottomGradient: !widget.showTitleBelow,
                               width: cardWidth,
                               height: cardHeight,
                               aspectRatio: cardAspect,
                               onTap: () => widget.onItemTap(item),
                               onDelete: item.onDelete,
+                            );
+                            if (!widget.showTitleBelow) return card;
+                            return SizedBox(
+                              width: cardWidth,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  card,
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             );
                           },
                         ),

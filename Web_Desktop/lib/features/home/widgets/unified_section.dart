@@ -41,6 +41,7 @@ class UnifiedSection extends StatelessWidget {
             subtitle: subtitle,
             items: items.map((m) => _mapMediaToWide(m)).toList(),
             verMas: verMas,
+            showTitleBelow: title.toLowerCase().startsWith('episodios nuevos'),
             onItemTap: (wideItem) => onItemTap(wideItem.originalItem as MediaItem),
           ),
         );

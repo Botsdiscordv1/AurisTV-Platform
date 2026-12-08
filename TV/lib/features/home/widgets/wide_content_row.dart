@@ -44,6 +44,7 @@ class WideContentRow extends StatefulWidget {
   final void Function(WideContentItem item) onItemTap;
   final bool? hasSubtitle;
   final bool isTop10Wide;
+  final bool showTitleBelow;
   final bool Function()? onArrowRightOnLast;
   final bool Function()? onArrowLeftOnFirst;
   /// D-pad abajo: enfoca la ultima tarjeta con foco en la seccion siguiente.
@@ -62,6 +63,7 @@ class WideContentRow extends StatefulWidget {
     required this.onItemTap,
     this.hasSubtitle,
     this.isTop10Wide = false,
+    this.showTitleBelow = false,
     this.onArrowRightOnLast,
     this.onArrowLeftOnFirst,
     this.onArrowDownToNext,
@@ -354,11 +356,13 @@ class WideContentRowState extends State<WideContentRow>
                     return SizedBox(
                       height: widget.isTop10Wide
                           ? cardHeight + 20
-                          : TVResponsiveUtils.bannerRowHeight(
-                              context,
-                              hasSubtitle: hasSubtitle,
-                              subtitleLines: 2,
-                            ),
+                          : widget.showTitleBelow
+                              ? cardHeight + 46
+                              : TVResponsiveUtils.bannerRowHeight(
+                                  context,
+                                  hasSubtitle: hasSubtitle,
+                                  subtitleLines: 2,
+                                ),
                       child: ShaderMask(
                         shaderCallback: (Rect rect) {
                           return LinearGradient(
@@ -455,10 +459,11 @@ class WideContentRowState extends State<WideContentRow>
                                   disableAutoEnsureVisible: true,
                                   forceSelected: isSelected,
                                   showBorder: true,
+                                  showBottomGradient: !widget.showTitleBelow,
                                   title: item.title,
                                   imageUrl: item.imageUrl,
                                   logoUrl: item.logoUrl,
-                                  isBannerFallback: item.isBannerFallback,
+                                  isBannerFallback: widget.showTitleBelow ? false : item.isBannerFallback,
                                   progress: item.progress,
                                   subtitle: item.subtitle,
                                   subtitle2: item.subtitle2,
@@ -468,6 +473,38 @@ class WideContentRowState extends State<WideContentRow>
                                   height: cardHeight,
                                   onTap: () => widget.onItemTap(item),
                                   onDelete: item.onDelete,
+                                );
+                              }
+
+                              if (widget.showTitleBelow) {
+                                return Align(
+                                  alignment: Alignment.topLeft,
+                                  child: SizedBox(
+                                    width: cardWidth,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        cardWidget,
+                                        const SizedBox(height: 10),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                                          child: Text(
+                                            item.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: isSelected
+                                                  ? Colors.white
+                                                  : Colors.white.withValues(alpha: 0.78),
+                                              fontSize: 15,
+                                              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 );
                               }
 

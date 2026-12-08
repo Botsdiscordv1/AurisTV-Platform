@@ -397,11 +397,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
             ),
           );
         } else if (row.format == SectionPresentation.wide || section.presentation == SectionPresentation.wide) {
+          final isRecentEpisodes = section.id.contains('new_episodes') ||
+              section.title.toLowerCase().contains('episodios nuevos');
           return RepaintBoundary(
             child: WideContentRow(
               key: key,
               title: row.title,
               subtitle: null,
+              showTitleBelow: isRecentEpisodes,
               items: row.items.map((m) => _wideItemFromMedia(m)).toList(),
               onItemTap: (wideItem) => openTVDetails(context, wideItem.originalItem as MediaItem, 'inicio'),
               onArrowRightOnLast: onArrowRightOnLast,
@@ -515,11 +518,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
             ),
           );
         } else if (row.format == SectionPresentation.wide || section.presentation == SectionPresentation.wide) {
+          final isRecentEpisodes = section.id.contains('new_episodes') ||
+              section.title.toLowerCase().contains('episodios nuevos');
           return RepaintBoundary(
             child: WideContentRow(
               key: key,
               title: row.title,
               subtitle: null,
+              showTitleBelow: isRecentEpisodes,
               items: row.items.map((m) => _wideItemFromMedia(m)).toList(),
               onItemTap: (wideItem) => openTVDetails(context, wideItem.originalItem as MediaItem, 'inicio'),
               onArrowRightOnLast: onArrowRightOnLast,
@@ -763,8 +769,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
                   ),
 
               // 2. Contenido dinámico
-              layoutAsync.when(
-                data: (rawSections) {
+              Builder(
+                builder: (context) {
+                  final rawSections = layoutAsync.isLoading
+                      ? getCachedHomeLayout(ref, currentCategory)
+                      : layoutAsync.valueOrNull;
+                  if (rawSections == null) {
+                    if (layoutAsync.hasError) {
+                      return SliverToBoxAdapter(
+                        child: Center(child: Text('Error layout: ${layoutAsync.error}')),
+                      );
+                    }
+                    return SliverToBoxAdapter(
+                      child: Column(
+                        children: List.generate(3, (index) => const RowSkeleton()),
+                      ),
+                    );
+                  }
                   final sections = _applyTVRhythm(
                     rawSections,
                     isInicio: currentCategory.toLowerCase() == 'inicio',
@@ -827,12 +848,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with RouteAware {
                     ),
                   );
                 },
-                loading: () => SliverToBoxAdapter(
-                  child: Column(
-                    children: List.generate(3, (index) => const RowSkeleton()),
-                  ),
-                ),
-                error: (err, _) => SliverToBoxAdapter(child: Center(child: Text('Error layout: $err'))),
               ),
 
               const SliverToBoxAdapter(child: SizedBox(height: 32)),

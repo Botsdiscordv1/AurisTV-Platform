@@ -131,6 +131,7 @@ class HomeItem {
   final String? type;
   final double? rating;
   final int? year;
+  final int? episode;
   final double? score;
   final List<String> reasonKeys;
   final List<SourceItem> sources;
@@ -151,6 +152,7 @@ class HomeItem {
     this.type,
     this.rating,
     this.year,
+    this.episode,
     this.score,
     this.reasonKeys = const [],
     this.sources = const [],
@@ -194,6 +196,11 @@ class HomeItem {
         },
       },
       year: switch (json['year']) {
+        num value => value.toInt(),
+        String s => int.tryParse(s),
+        _ => null,
+      },
+      episode: switch (json['episode'] ?? json['episodeNumber']) {
         num value => value.toInt(),
         String s => int.tryParse(s),
         _ => null,
