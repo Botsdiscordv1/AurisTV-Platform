@@ -45,8 +45,12 @@
     video.setAttribute('playsinline', '');
     video.setAttribute('crossorigin', 'anonymous');
     video.preload = 'auto';
+    // `pointer-events:none`: el <video> es DOM por encima del lienzo de
+    // Flutter y, si se queda los punteros, el clic nunca llega al
+    // GestureDetector del embed (play/pause al pulsar el vídeo). El elemento
+    // no tiene controles nativos ni handlers propios, así que no pierde nada.
     video.style.cssText =
-      'width:100%;height:100%;object-fit:contain;background:#000;display:block;';
+      'width:100%;height:100%;object-fit:contain;background:#000;display:block;pointer-events:none;';
     video.volume = desiredVolume;
     video.muted = desiredMuted;
     // Shaka recrea el pipeline al cambiar de pista/calidad y el navegador

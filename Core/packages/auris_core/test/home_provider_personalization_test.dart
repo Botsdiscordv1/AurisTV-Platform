@@ -229,6 +229,38 @@ void main() {
     }
   });
 
+  test('homeLayoutProvider — Incluye Continuar Viendo en pestañas de categoría aunque user/home venga vacío', () async {
+    // Caso real de la pestaña Animes: el editorial sí responde, pero
+    // `user/home` se consulta en el backend de la categoría y puede venir
+    // vacío/fallar. Antes de ese fix la pestaña se quedaba SIN la fila
+    // "Continuar Viendo" mientras Inicio sí la mostraba.
+    final cwRepo = EmptyPersonalizedHomeRepo();
+    final cwContainer = ProviderContainer(
+      overrides: [
+        aurisRepositoryProvider.overrideWithValue(cwRepo),
+        authProvider.overrideWith((ref) => MockAuthNotifier(UserAccount(id: 'cw_user', activeProfileId: 'cw_user'))),
+      ],
+    );
+    addTearDown(cwContainer.dispose);
+
+    cwContainer.read(homeCategoryProvider.notifier).state = 'animes';
+
+    final layout = await cwContainer
+        .read(homeLayoutProvider.stream)
+        .firstWhere((l) => l.isNotEmpty);
+
+    expect(
+      layout.any((s) => s.type == HomeSectionType.continueWatching),
+      isTrue,
+      reason: 'La fila Continuar Viendo debe existir en toda pestaña de categoría',
+    );
+    expect(
+      layout.first.type,
+      HomeSectionType.continueWatching,
+      reason: 'Continuar Viendo debe encabezar la pestaña',
+    );
+  });
+
   test('HomeSection.fromJson supports all SDUI format aliases', () {
     final aliases = ['layout', 'carousel', 'displayMode', 'carouselType'];
     
@@ -330,6 +362,33 @@ class HarmonyRepo extends MockPersonalizedRepo {
           format: 'wide',
           items: [
             EditorialItem(id: 'item_2_$cat', title: 'T2', posterUrl: 'u', bannerUrl: 'b', badge: 'essential')
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// `user/home` SIEMPRE vacío (como el backend de una pestaña de categoría
+/// que no implementa ese endpoint) + editorial con contenido.
+class EmptyPersonalizedHomeRepo extends MockPersonalizedRepo {
+  @override
+  Future<HomeResponse> getUserHome({required String userId, String? category}) async =>
+      const HomeResponse(userId: '', maturityLevel: 'cold', sections: [], generatedAt: '');
+
+  @override
+  Future<EditorialResponse> getEditorial({String? imgSize, String? category, String? userId}) async {
+    return EditorialResponse(
+      generatedAt: '2026-03-30T12:00:00Z',
+      locale: 'es-MX',
+      sections: [
+        EditorialSection(
+          id: 'sec_${category ?? 'animes'}',
+          title: 'Sección ${category ?? 'animes'}',
+          badge: 'essential',
+          format: 'poster',
+          items: [
+            EditorialItem(id: 'item_1', title: 'Item', posterUrl: 'url', badge: 'essential')
           ],
         ),
       ],

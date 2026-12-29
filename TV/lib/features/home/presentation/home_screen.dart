@@ -1517,17 +1517,13 @@ class _ContinueWatchingSection extends ConsumerWidget {
             // SubtÃ­tulo en 2 lÃ­neas: "T1:E7 . TÃ­tulo" + "Quedan X".
             final sub = continueCardSubtitle(h);
 
-            final String? rawUrl = h.bannerUrl ?? h.posterUrl;
             final String? logoUrl = h.logoUrl;
-            final remainingMs = h.durationInMilliseconds - h.positionInMilliseconds;
 
             return WideContentItem(
               id: h.contentId,
               title: displayTitle,
-              imageUrl: ApiEndpoints.proxyImage(
-                rawUrl,
-                width: isMovieish ? 1280 : 800,
-              ),
+              // Cadena única de Core (library_providers): SIEMPRE 16:9.
+              imageUrl: continueCardImage(h, width: isMovieish ? 1280 : 800),
               logoUrl: logoUrl != null ? ApiEndpoints.proxyImage(logoUrl) : null,
       isBannerFallback: true,
               progress: h.progressPercentage,

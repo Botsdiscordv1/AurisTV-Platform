@@ -1112,6 +1112,20 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
     // Así el historial preserva la lista completa y "Continuar Viendo" puede
     // reconstruir todos los source pills sin perder ninguna URL canónica.
     final List<SearchResult> allSources = ref.read(activeContentSourcesProvider);
+
+    // [Continuar Viendo] Guardar el thumb del EPISODIO en curso, no el hero
+    // del detalle: la tarjeta se sirve de bannerUrl ?? posterUrl y, sin esta
+    // resolución, Movil persistía el póster del detalle (en retrato el hero
+    // es el póster vertical 1000×1500). Misma cadena que TV (player_screen:
+    // "episodeThumb ?? widget.bannerUrl") y Web (content_screen: "bannerUrl:
+    // episodeThumb"), resuelta con el helper público de Core.
+    final List<EpisodeInfo> eps = widget.episodes.isNotEmpty
+        ? widget.episodes
+        : ref.read(activePlayerProvider).availableEpisodes;
+    final String? episodeThumb = ref
+        .read(activePlayerProvider.notifier)
+        .episodeThumbnail(widget.episode, eps);
+
     ref.read(playbackHistoryStateProvider.notifier).updatePosition(
       contentId: seriesTitle,
       season: widget.season,
@@ -1120,7 +1134,9 @@ class _MobileEmbeddedPlayerState extends ConsumerState<MobileEmbeddedPlayer> {
       durationMs: durMs,
       title: seriesTitle,
       posterUrl: widget.posterUrl,
-      bannerUrl: widget.bannerUrl,
+      // Thumb del episodio si la lista lo sabe; si no (película/OP/ED o
+      // lista aún sin cargar), el hero recibido en la ruta.
+      bannerUrl: episodeThumb ?? widget.bannerUrl,
       category: widget.category,
       source: widget.source,
       url: widget.sourceUrl,

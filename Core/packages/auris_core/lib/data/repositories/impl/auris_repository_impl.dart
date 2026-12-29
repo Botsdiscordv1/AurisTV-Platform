@@ -890,14 +890,21 @@ class AurisRepositoryImpl implements AurisRepository {
       _ => category.toLowerCase(),
     } : null;
 
+    // El endpoint /api/home/top10/personalized vive en el servidor ANIME, así
+    // que solo puede consultarse cuando el editorial incluye la fuente anime.
+    // Para Películas/Series/KDrama ni siquiera se pide: si no, el "Top 10 del
+    // día" de animes acababa pisando la sección Top 10 de esa categoría.
     final List<Future<EditorialResponse?>> futures = [];
+    int animeFutureIndex = -1;
     if (normalizedCat == 'anime') {
+      animeFutureIndex = futures.length;
       futures.add(fetchEditorial(ApiEndpoints.animeBaseUrl));
     } else if (normalizedCat == 'kdrama') {
       futures.add(fetchEditorial(ApiEndpoints.kdramasBaseUrl));
     } else if (normalizedCat == 'peliculas' || normalizedCat == 'series') {
       futures.add(fetchEditorial(ApiEndpoints.moviesSeriesBaseUrl, normalizedCat));
     } else {
+      animeFutureIndex = futures.length;
       futures.addAll([
         fetchEditorial(ApiEndpoints.animeBaseUrl),
         fetchEditorial(ApiEndpoints.moviesSeriesBaseUrl),
@@ -908,19 +915,28 @@ class AurisRepositoryImpl implements AurisRepository {
     final results = await Future.wait(futures);
     
     final allSections = <EditorialSection>[];
+    // Índices de las secciones traídas por el editorial del servidor anime: el
+    // TOP10 personalizado solo puede sustituirsecciones de esa misma fuente.
+    final Set<int> animeSectionIndexes = <int>{};
     String latestGeneratedAt = '';
     
     for (var i = 0; i < results.length; i++) {
       final res = results[i];
       if (res != null) {
+        final int start = allSections.length;
         allSections.addAll(res.sections);
+        if (i == animeFutureIndex) {
+          for (var j = start; j < allSections.length; j++) {
+            animeSectionIndexes.add(j);
+          }
+        }
         if (res.generatedAt.compareTo(latestGeneratedAt) > 0) {
           latestGeneratedAt = res.generatedAt;
         }
       }
     }
 
-    if (userId != null && userId.isNotEmpty) {
+    if (animeFutureIndex != -1 && userId != null && userId.isNotEmpty) {
       try {
         final response = await _client.get(
           '/api/home/top10/personalized',
@@ -933,12 +949,20 @@ class AurisRepositoryImpl implements AurisRepository {
           final sectionMap = dataMap?['section'] as Map<String, dynamic>?;
           if (sectionMap != null) {
             final personalizedSection = EditorialSection.fromJson(sectionMap);
-            final idx = allSections.indexWhere((s) => 
-              s.id == 'top10Airing' || 
-              (s.title ?? '').toLowerCase().contains('top 10') ||
-              (s.format ?? '').toLowerCase().contains('top10') ||
-              (s.badge ?? '').toLowerCase().contains('top10')
-            );
+            // Solo entre las secciones de origen anime (nunca la Top 10 de
+            // Películas/Series, aunque el título coincida).
+            int idx = -1;
+            for (var i = 0; i < allSections.length; i++) {
+              if (!animeSectionIndexes.contains(i)) continue;
+              final s = allSections[i];
+              if (s.id == 'top10Airing' ||
+                  s.title.toLowerCase().contains('top 10') ||
+                  (s.format ?? '').toLowerCase().contains('top10') ||
+                  s.badge.toLowerCase().contains('top10')) {
+                idx = i;
+                break;
+              }
+            }
             if (idx != -1) {
               allSections[idx] = personalizedSection;
             }

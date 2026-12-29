@@ -87,7 +87,13 @@ class ShakaPlayer implements AurisPlayer {
       host.style
         ..width = '100%'
         ..height = '100%'
-        ..backgroundColor = '#000';
+        ..backgroundColor = '#000'
+        // El host y el `<video>` son DOM dentro de una platform view: si
+        // interceptan los punteros, Flutter nunca ve el clic y el
+        // `GestureDetector` del embed (play/pause al pulsar el vídeo) no
+        // dispara. Con `none` el evento cae en el lienzo de Flutter. El vídeo
+        // no necesita punteros: no lleva controles nativos.
+        ..pointerEvents = 'none';
       return host;
     });
   }

@@ -714,7 +714,29 @@ final homeLayoutProvider = StreamProvider<List<ComposedHomeSection>>((ref) async
       }
     }
   }
-  
+
+  // [Senior UX Fix] La fila "Continuar Viendo" se inyecta SIEMPRE en todas
+  // las pestañas, no solo cuando `user/home` (etapa 3) devuelve secciones.
+  // Ese endpoint se consulta en el backend de la categoría (Animes → servidor
+  // de anime): si viene vacío o falla, la pestaña se quedaba SIN la fila
+  // mientras Inicio sí la mostraba. El widget de UI se oculta solo si no hay
+  // historial que mostrar (SizedBox.shrink), así que aquí solo nos
+  // aseguramos de que la sección exista. Se inserta en la posición 0 para no
+  // hacerla saltar de sitio cuando la etapa 3 reordena (jerarquía: fila
+  // Continuar Viendo primero). La etapa 3 deduplica por tipo/título, así que
+  // no se duplica.
+  final bool hasContinueWatching =
+      rawSections.any((s) => s.type == HomeSectionType.continueWatching);
+  if (!hasContinueWatching) {
+    rawSections.insert(
+      0,
+      const HomeLayoutSection(
+        type: HomeSectionType.continueWatching,
+        presentation: SectionPresentation.wide,
+      ),
+    );
+  }
+
   yield SectionComposer.compose(rawSections);
 
   // --- ETAPA 3: PERSONALIZACIÓN (Lenta ~4-10s) ---

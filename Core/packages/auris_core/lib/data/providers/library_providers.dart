@@ -5,6 +5,7 @@ import '../models/favorite_item.dart';
 import '../models/media_item.dart';
 import '../models/server/search_result.dart';
 import '../../core/utils/category_utils.dart';
+import '../../core/api/api_endpoints.dart';
 import '../../core/utils/content_logic.dart';
 import '../../core/utils/string_utils.dart';
 import '../../core/utils/source_utils.dart';
@@ -55,25 +56,72 @@ List<PlaybackHistory> historyEntriesForContent(
 bool libraryIsMovieish(PlaybackHistory h) =>
     isMovieLike(h.category, h.title, h.durationInMilliseconds);
 
+/// Fuentes EXCLUSIVAMENTE de anime (nunca sirven series/películas): se usan
+/// como último recurso para entradas antiguas del historial que no guardaron
+/// `kind`/`type`. Ojo: no incluye hints genéricos como 'telegram', que
+/// podrían clasificar como anime una serie ajena.
+const List<String> _animeOnlySourceHints = [
+  'jkanime',
+  'animeav1',
+  'animed23',
+  'animejara',
+  'aniyae',
+  'animelatino',
+  'fiuzidragon',
+  'tioanime',
+  'katanime',
+  'animegratis',
+  'animeflv',
+  'veranime',
+  'latinoyt',
+];
+
+/// Flags de categoría de una entrada del historial en minúsculas y sin vacíos.
+List<String> _historyCategoryFlags(PlaybackHistory h) => [h.kind, h.type, h.category]
+    .map((v) => (v ?? '').toLowerCase().trim())
+    .where((v) => v.isNotEmpty)
+    .toList();
+
+/// true si la entrada pertenece a la familia anime (incluye 'movie_anime').
+///
+/// Cualquier flag que mencione anime manda sobre los demás: el `kind` lo pone
+/// el servidor y es el más fiable cuando `category` quedó desalineada (una
+/// obra abierta desde la pestaña "Series" o desde Inicio guarda
+/// `category='series'` aunque su `kind` sea 'anime'). Sin flags, se apoya en
+/// la fuente/URL, que en estos hints es exclusivamente anime.
+bool historyIsAnime(PlaybackHistory h) {
+  if (_historyCategoryFlags(h).any((t) => t.contains('anime'))) return true;
+  final source = (h.source ?? '').toLowerCase();
+  if (_animeOnlySourceHints.any(source.contains)) return true;
+  final url = (h.url ?? '').toLowerCase();
+  return url.contains('/anime/') || url.contains('jkanime');
+}
+
+bool _historyHasFlag(PlaybackHistory h, bool Function(String token) test) =>
+    _historyCategoryFlags(h).any(test);
+
 /// Filtro de Continuar Viendo por pestaña de Home (UI).
 /// Centralizado en Core para que Movil/TV/Web_Desktop compartan la misma lógica.
-/// - animes: incluye 'anime' y 'movie_anime' (películas de anime viven en esta pestaña).
-/// - películas: movie-like SIN 'anime' (movie_anime no se cuela aquí).
-/// - series: contiene 'serie' o 'tv'.
-/// - kdrama: contiene 'kdrama' o 'dorama'.
+/// - animes: familia anime ('anime', 'movie_anime' — las películas de anime
+///   viven en esta pestaña).
+/// - películas: movie-like SIN anime (movie_anime no se cuela aquí).
+/// - series: contiene 'serie' o 'tv' SIN anime (una tarjeta con kind 'anime'
+///   no debe colarse en Series aunque su category diga 'series').
+/// - kdrama: contiene 'kdrama' o 'dorama' SIN anime.
 /// - inicio u otro: sin filtro (muestra todo).
 bool continueWatchingMatchesCategory(PlaybackHistory h, String uiCategory) {
-  final c = (h.category ?? '').toLowerCase();
+  final bool isAnime = historyIsAnime(h);
   switch (uiCategory) {
     case 'animes':
-      return c.contains('anime');
+      return isAnime;
     case 'películas':
-      return (c.contains('movie') || c.contains('pelicula') || c.contains('película')) &&
-          !c.contains('anime');
+      return !isAnime &&
+          _historyHasFlag(h, (t) =>
+              t.contains('movie') || t.contains('pelicula') || t.contains('película'));
     case 'series':
-      return c.contains('serie') || c.contains('tv');
+      return !isAnime && _historyHasFlag(h, (t) => t.contains('serie') || t.contains('tv'));
     case 'kdrama':
-      return c.contains('kdrama') || c.contains('dorama');
+      return !isAnime && _historyHasFlag(h, (t) => t.contains('kdrama') || t.contains('dorama'));
     default:
       return true;
   }
@@ -145,6 +193,27 @@ String libraryHistorySubtitle(PlaybackHistory h) {
 /// Imagen para tarjeta wide (backdrop con fallback a poster).
 String libraryCardImage(PlaybackHistory h) =>
     h.bannerUrl ?? h.posterUrl ?? '';
+
+/// Imagen para la tarjeta de "Continuar Viendo": SIEMPRE 16:9.
+///
+/// A diferencia de [libraryCardImage] (URL cruda), esta pide al proxy el
+/// recorte exacto a 16:9 (`w` + `h` + `fit=cover`), de modo que el asset que
+/// llega a la tarjeta es horizontal aunque la fuente sea un póster vertical
+/// (2:3). Cadena única para Movil/TV/Web: banner (thumb de episodio o
+/// backdrop) si existe, si no el póster recortado.
+///
+/// Nota: las URLs de TMDB van directas al CDN (sin recorte en el proxy); ya
+/// son16:9 los backdrops y, si fuera un póster, el propio recorte del widget
+/// (BoxFit.cover en un marco 16:9) lo mantiene horizontal.
+String continueCardImage(PlaybackHistory h, {required int width}) {
+  final String? raw = h.bannerUrl ?? h.posterUrl;
+  if (raw == null || raw.isEmpty) return '';
+  return ApiEndpoints.proxyImage(
+    raw,
+    width: width,
+    height: (width * 9 / 16).round(),
+  );
+}
 
 // ── Navegación (seed centralizado) ──
 

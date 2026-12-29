@@ -1474,17 +1474,13 @@ class _ContinueWatchingSection extends ConsumerWidget {
     // Subtítulo en 2 líneas: "T1:E7 . Título" + "Quedan X".
     final sub = continueCardSubtitle(h);
 
-    final String? rawUrl = libraryCardImage(h);
     final String? logoUrl = h.logoUrl;
 
     return WideContentItem(
       id: h.contentId,
       title: displayTitle,
-      imageUrl: ApiEndpoints.proxyImage(
-        rawUrl,
-        // Senior Optimization: 1280px para películas/movie_anime para nitidez en Wide Cards
-        width: isMovieish ? 1280 : 800,
-      ),
+      // Cadena única de Core: SIEMPRE 16:9 (banner o póster recortado).
+      imageUrl: continueCardImage(h, width: isMovieish ? 1280 : 800),
       logoUrl: logoUrl != null ? ApiEndpoints.proxyImage(logoUrl) : null,
       isBannerFallback: true,
       progress: h.progress,

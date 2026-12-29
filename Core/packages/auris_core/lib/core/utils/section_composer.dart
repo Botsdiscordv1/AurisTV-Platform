@@ -154,7 +154,15 @@ class SectionComposer {
       // If we intended WIDE but items don't have banners, we must use POSTER.
       // Senior Fix: Si el servidor envió un formato explícito, lo respetamos siempre (SDUI)
       // evitando que la heurística local lo degrade a poster.
-      if (raw.serverFormat == null && presentation == SectionPresentation.wide && items.isNotEmpty) {
+      // Senior UX Fix: "Continuar Viendo" queda EXENTA de este modo adaptativo.
+      // Su fila es SIEMPRE horizontal (16:9), venga o no bannerUrl en los
+      // items y pase lo que pase con serverFormat: la imagen se sirve ya
+      // recortada a 16:9 desde Core (continueCardImage).
+      if (raw.type == HomeSectionType.continueWatching) {
+        presentation = SectionPresentation.wide;
+      } else if (raw.serverFormat == null &&
+          presentation == SectionPresentation.wide &&
+          items.isNotEmpty) {
         final hasBanners = items.take(3).every((m) => m.bannerUrl != null && m.bannerUrl!.isNotEmpty);
         if (!hasBanners) {
           presentation = SectionPresentation.poster;

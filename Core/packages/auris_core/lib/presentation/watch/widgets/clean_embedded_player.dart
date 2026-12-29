@@ -353,6 +353,35 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
       if (mounted) setState(() => _bufferProgress = buf);
     });
 
+    // Semilla del estado actual del motor.
+    //
+    // Los streams solo emiten al *cambiar* y el primer `state()` con
+    // `playing: true` se sondea en `ShakaPlayer.openUrl` (tras el `load()`,
+    // donde el `video.play()` del puente JS ya puso `paused = false`) ANTES de
+    // que esta función cree las suscripciones: ese evento se perdía y
+    // `_isPlaying` se quedaba en `false` con el vídeo reproduciéndose (icono
+    // ▶, botón/K/Espacio sin poder pausar y controles que nunca se ocultaban).
+    // Al suscribirnos hay que adoptar el estado ya publicado, igual que hace
+    // la rama de reutilización de `_initPlayerAndSource`.
+    final AurisPlayerState current = player.state;
+    if (mounted &&
+        (current.playing ||
+            current.position > Duration.zero ||
+            current.duration > Duration.zero)) {
+      setState(() {
+        if (current.playing) {
+          _isPlaying = true;
+          _isCompleted = false;
+        }
+        if (current.playing || current.position > Duration.zero) {
+          _hasLoadedFirstFrame = true;
+        }
+        if (current.position > Duration.zero) _position = current.position;
+        if (current.duration > Duration.zero) _duration = current.duration;
+        if (current.buffer > Duration.zero) _bufferProgress = current.buffer;
+      });
+    }
+
     _posSub?.cancel();
     _posSub = player.streams.position.listen((pos) {
       if (!mounted) return;
@@ -1239,9 +1268,19 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
         child: GestureDetector(
           onTap: () {
             _ensureKeyboardFocus();
-            if (_isHolding2x) return;
-            if (!isInitialLoading) {
+            if (_isHolding2x || isInitialLoading) return;
+            if (!isTabletOrMobile) {
+              // Desktop (≥1024 px): clic sobre el vídeo, fuera de los
+              // controles → play/pause. `_handlePlayReplay` ya reinicia el
+              // temporizador de auto-ocultado, que solo oculta mientras
+              // reproduce: al pausar los controles se quedan visibles y al
+              // reanudar se van a los 3 s. Se fuerza su visibilidad para que
+              // el cambio de estado se vea en el mismo clic.
               _handlePlayReplay(player);
+              if (!_showControls) setState(() => _showControls = true);
+            } else {
+              // Tablet/móvil (<1024 px): el toque solo muestra/oculta los
+              // controles; el play/pause vive en sus botones centrales.
               _toggleControls();
             }
           },
