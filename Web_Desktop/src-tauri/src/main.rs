@@ -1,11 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+mod commands;
+mod proxy;
+mod state;
+
+use std::sync::Arc;
+
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+
+use state::ProxyState;
 
 const MAIN_WINDOW: &str = "main";
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.unminimize();
@@ -14,15 +22,39 @@ fn main() {
             }
         }))
         .setup(|app| {
+            let state = Arc::new(ProxyState::new());
+            let (port, task) = tauri::async_runtime::block_on(proxy::start(state.clone()))
+                .map_err(|e| format!("no se pudo iniciar el proxy local: {e}"))?;
+            state.set_port(port);
+            state.set_server_task(task);
+            app.manage(state.clone());
+
+            let token = serde_json::to_string(state.token()).unwrap_or_else(|_| "\"\"".to_string());
+            let script = format!(
+                "window.__AURIS_DESKTOP__ = {{ port: {port}, token: {token}, origin: location.origin }};"
+            );
             WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("AurisTV")
                 .inner_size(1280.0, 720.0)
                 .min_inner_size(960.0, 540.0)
                 .use_https_scheme(true)
-                .initialization_script("window.__AURIS_DESKTOP__ = { origin: location.origin };")
+                .initialization_script(script)
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_proxy_info,
+            commands::register_media_host,
+            commands::update_playback_state
+        ])
+        .build(tauri::generate_context!())
         .expect("error while running AurisTV");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(state) = handle.try_state::<Arc<ProxyState>>() {
+                state.abort_server();
+            }
+        }
+    });
 }
