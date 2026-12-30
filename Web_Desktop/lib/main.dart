@@ -13,6 +13,7 @@ import 'core/theme/app_theme.dart';
 import 'shared/widgets/min_width_wrapper.dart';
 import 'core/utils/url_utils.dart';
 import 'core/player/shaka_player.dart';
+import 'core/desktop/desktop_bridge.dart';
 import 'features/sports/sports_channel_launcher.dart';
 import 'features/remote_control/presentation/providers/remote_control_provider.dart   ';
 import 'features/remote_control/data/models/remote_device.dart';
@@ -73,6 +74,8 @@ Future<void> main() async {
   } else {
     MediaKit.ensureInitialized();
   }
+
+  DesktopBridge.init();
 
   runApp(
     ProviderScope(

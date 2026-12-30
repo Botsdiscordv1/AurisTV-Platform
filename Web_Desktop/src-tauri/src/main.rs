@@ -4,6 +4,8 @@ mod commands;
 mod oauth;
 mod proxy;
 mod state;
+mod taskbar;
+mod tray;
 
 use std::sync::Arc;
 
@@ -35,13 +37,21 @@ fn main() {
             let script = format!(
                 "window.__AURIS_DESKTOP__ = {{ port: {port}, token: {token}, origin: location.origin }};\n{desktop_js}"
             );
-            WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("AurisTV")
                 .inner_size(1280.0, 720.0)
                 .min_inner_size(960.0, 540.0)
                 .use_https_scheme(true)
                 .initialization_script(script)
                 .build()?;
+            let handle = app.handle();
+            #[cfg(target_os = "windows")]
+            {
+                if let Ok(hwnd) = window.hwnd() {
+                    taskbar::init(&handle, hwnd.0 as isize);
+                }
+            }
+            tray::init(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
