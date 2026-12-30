@@ -45,8 +45,8 @@ El **`versionName`** (lo que ve el usuario, ej. `1.0.3`) es lo que compara el ac
    ```
 4. El workflow `.github/workflows/release_all.yml` se dispara con el push del tag (`on: push: tags: v*`) y:
    - construye los APKs. En **Movil** debe incluir `--dart-define=NATIVE_VIDEO_SURFACE=true` para activar `SurfaceView` + `vo=mediacodec_embed`; en **TV** y **Web_Desktop** NO se pasa ese define (el flag queda apagado por defecto),
+   - en **Windows** compila la web (`flutter build web --release --base-href / --pwa-strategy=none`) y empaqueta el `.exe` con **Tauri v2** (Rust) como `auristv-windows-x64.zip` (portable, sin instalador),
    - firma con el keystore de los secrets,
-   - empaqueta Windows,
    - publica la release con `softprops/action-gh-release` (`body_path: RELEASE_NOTES.md`).
 5. Espera a que el run termine en verde y verifica los assets (ver checklist).
 
@@ -131,6 +131,7 @@ Mantén el workflow en `--split-per-abi` únicamente (como v1.0.1/v1.0.2).
 - [ ] Workflow en `--split-per-abi` (sin universal).
 - [ ] Build de **Movil** con `--dart-define=NATIVE_VIDEO_SURFACE=true`.
 - [ ] Builds de **TV** y **Web_Desktop** sin `--dart-define=NATIVE_VIDEO_SURFACE=true`.
+- [ ] Build de **Windows** con Flutter web + Tauri (`cargo build --release`), portable en `auristv-windows-x64.zip`; el usuario final necesita WebView2 Evergreen Runtime.
 - [ ] HCPP documentado como no validado por falta de dispositivo compatible; fallback a textura activo.
 - [ ] Commit en `main` + tag `vX.Y.Z` anotado subidos.
 - [ ] Run de CI en verde.

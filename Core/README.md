@@ -22,7 +22,7 @@ Las aplicaciones finales consumen este Core y se encuentran en carpetas independ
     *   Control de hardware móvil (brillo, volumen nativo).
 2.  **Web & Desktop (Windows)**: Ubicado en `E:\AurisTV_plataformas\Web_Desktop`.
     *   Diseño responsivo para navegadores.
-    *   En Windows se empaqueta como app de escritorio con Flutter web + Tauri.
+    *   En Windows se empaqueta como app de escritorio con Flutter web + Tauri (portable, requiere WebView2 Evergreen Runtime).
 3.  **TV (Google TV / Android TV)**: Ubicado en `E:\AurisTV_plataformas\TV`.
     *   Diseño optimizado para 10ft UI (visualización a 3 metros).
     *   Navegación exclusiva mediante control remoto (D-pad Focus).

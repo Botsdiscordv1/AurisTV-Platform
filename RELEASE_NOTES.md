@@ -33,6 +33,6 @@
 
 * **`app-tv-*.apk`**: 📺 APK para Android/Google TV (usa `armeabi-v7a` en boxes de 32 bits).
 * **`app-mobile-*.apk`**: 📱 APK para móviles Android.
-* **`auristv-windows-x64.zip`**: 💻 Build para Windows Desktop.
+* **`auristv-windows-x64.zip`**: 💻 Build para Windows Desktop (app Tauri v2, portable; requiere WebView2 Evergreen Runtime).
 
 > *¡Gracias por usar AurisTV!* 🍿🎬
