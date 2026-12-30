@@ -35,3 +35,9 @@ pub fn register_media_host(
 pub fn update_playback_state(state: State<'_, Arc<ProxyState>>, is_playing: bool, title: String) {
     state.set_playback_state(is_playing, title);
 }
+
+// Async: crear una ventana desde un comando síncrono bloquea el hilo principal.
+#[tauri::command]
+pub async fn open_oauth_popup(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    crate::oauth::open_oauth_popup(&app, &url)
+}

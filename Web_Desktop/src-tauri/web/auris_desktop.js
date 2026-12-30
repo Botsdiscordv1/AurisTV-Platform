@@ -1,0 +1,395 @@
+/*
+ * AurisTV Desktop — capa inyectada por Rust antes de los scripts de la página.
+ * Ver docs/PLAN_TAURI_DESKTOP.md (sección 8).
+ *
+ * - Reescritura de red: XHR y fetch de los hosts del backend y de los hosts de
+ *   medios registrados van al proxy local (127.0.0.1:<puerto>) con token.
+ * - Registro de pistas: envuelve `AurisShaka.load` para registrar el host del
+ *   stream y sus cabeceras en el proxy antes de cargar.
+ * - Estado de reproducción: eventos play/pause/ended del <video>.
+ * - Acciones de barra de tareas / bandeja: evento `taskbar-media-action`.
+ * - Login social: parchea `window.open` para abrir la ventana OAuth de Tauri y
+ *   convierte el callback `oauth-callback-url` en un MessageEvent.
+ * - Intercambio de token de AniList: `api.allorigins.win/get` -> `/allorigins`.
+ */
+(function () {
+  'use strict';
+
+  var D = window.__AURIS_DESKTOP__;
+  if (!D || !D.port || !D.token) return;
+  if (window.__AURIS_DESKTOP_READY__) return;
+  window.__AURIS_DESKTOP_READY__ = true;
+  if (!D.title) D.title = 'AurisTV';
+
+  var PROXY_ORIGIN = 'http://127.0.0.1:' + D.port;
+  var PROXY_PORT = String(D.port);
+  var TOKEN = String(D.token);
+  var APP_HOST = location.hostname;
+  var BACKEND_HOSTS = [
+    'anime.auristv.dpdns.org',
+    'movies-series.auristv.dpdns.org',
+    'kdramas.auristv.dpdns.org'
+  ];
+  var ALLORIGINS_HOST = 'api.allorigins.win';
+  var OAUTH_REDIRECT_URI = 'https://auristv.dpdns.org/auth.html';
+  var mediaHosts = {};
+
+  function has(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function tauriInvoke(cmd, args) {
+    var t = window.__TAURI__;
+    if (t && t.core && typeof t.core.invoke === 'function') {
+      return t.core.invoke(cmd, args || {});
+    }
+    return Promise.reject(new Error('tauri-no-disponible'));
+  }
+
+  function whenTauri(fn) {
+    var tries = 0;
+    (function attempt() {
+      if (window.__TAURI__ && window.__TAURI__.event) {
+        try {
+          fn(window.__TAURI__);
+        } catch (e) {}
+        return;
+      }
+      if (++tries > 1200) return; // ~60 s
+      setTimeout(attempt, 50);
+    })();
+  }
+
+  function stripTokenQuery(search) {
+    if (!search || search === '?') return '';
+    var kept = search.slice(1).split('&').filter(function (seg) {
+      return seg && seg.split('=')[0] !== '_t';
+    });
+    return kept.length ? '?' + kept.join('&') : '';
+  }
+
+  function addTokenIfMissing(u) {
+    if (/(^|[?&])_t=/.test(u.search)) return u.toString();
+    return u.toString() + (u.search ? '&' : '?') + '_t=' + TOKEN;
+  }
+
+  /** URL reescrita al proxy local, o null si no hay que tocarla. */
+  function rewrite(raw) {
+    var u;
+    try {
+      u = new URL(String(raw), location.href);
+    } catch (e) {
+      return null;
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    var host = u.hostname.toLowerCase();
+
+    // Ya es una URL del proxy (p. ej. resuelta por hls.js desde el manifiesto):
+    // solo asegurar el token.
+    if (host === '127.0.0.1' && u.port === PROXY_PORT && u.pathname.indexOf('/p/') === 0) {
+      return addTokenIfMissing(u);
+    }
+
+    // AllOrigins (intercambio de token de AniList) -> endpoint local.
+    if (host === ALLORIGINS_HOST && u.pathname.indexOf('/get') === 0) {
+      var target = u.searchParams.get('url');
+      if (!target) return null;
+      return PROXY_ORIGIN + '/allorigins?url=' + encodeURIComponent(target) + '&_t=' + TOKEN;
+    }
+
+    if (BACKEND_HOSTS.indexOf(host) !== -1 || has(mediaHosts, host)) {
+      var scheme = u.protocol === 'https:' ? 'https' : 'http';
+      var path = u.pathname || '/';
+      var query = stripTokenQuery(u.search);
+      return (
+        PROXY_ORIGIN +
+        '/p/' +
+        scheme +
+        '/' +
+        host +
+        (u.port ? ':' + u.port : '') +
+        path +
+        query +
+        (query ? '&' : '?') +
+        '_t=' +
+        TOKEN
+      );
+    }
+    return null;
+  }
+
+  // ---------- Reescritura de red ----------
+
+  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+    var xhrProto = window.XMLHttpRequest.prototype;
+    var origOpen = xhrProto.open;
+    if (typeof origOpen === 'function') {
+      xhrProto.open = function (method, url) {
+        var rewritten = null;
+        try {
+          rewritten = rewrite(url);
+        } catch (e) {}
+        if (rewritten) {
+          var args = Array.prototype.slice.call(arguments);
+          args[1] = rewritten;
+          return origOpen.apply(this, args);
+        }
+        return origOpen.apply(this, arguments);
+      };
+    }
+  }
+
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch;
+    window.fetch = function (input, init) {
+      try {
+        if (typeof input === 'string' || (typeof URL !== 'undefined' && input instanceof URL)) {
+          var rw = rewrite(input);
+          if (rw) input = rw;
+        } else if (typeof Request !== 'undefined' && input instanceof Request) {
+          var rw2 = rewrite(input.url);
+          if (rw2) input = new Request(rw2, input);
+        }
+      } catch (e) {}
+      return origFetch.call(this, input, init);
+    };
+  }
+
+  // Shaka reproduce MP4 progresivo con `video.src = url` (sin XHR/fetch):
+  // también se reescribe para que salga por el proxy con sus cabeceras. Las
+  // URLs `blob:` de MSE (hls.js/Shaka) no las toca `rewrite`.
+  try {
+    var mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+    if (mediaProto) {
+      var srcDesc = Object.getOwnPropertyDescriptor(mediaProto, 'src');
+      if (srcDesc && typeof srcDesc.set === 'function' && typeof srcDesc.get === 'function') {
+        Object.defineProperty(mediaProto, 'src', {
+          configurable: true,
+          enumerable: srcDesc.enumerable,
+          get: srcDesc.get,
+          set: function (value) {
+            var rw = null;
+            try {
+              rw = rewrite(value);
+            } catch (e) {}
+            return srcDesc.set.call(this, rw || value);
+          }
+        });
+      }
+      if (window.Element && window.Element.prototype) {
+        var origSetAttribute = window.Element.prototype.setAttribute;
+        if (typeof origSetAttribute === 'function') {
+          mediaProto.setAttribute = function (name, value) {
+            if (String(name).toLowerCase() === 'src') {
+              try {
+                var rw2 = rewrite(value);
+                if (rw2) value = rw2;
+              } catch (e) {}
+            }
+            return origSetAttribute.call(this, name, value);
+          };
+        }
+      }
+    }
+  } catch (e) {}
+
+  // ---------- Registro de pistas (AurisShaka.load) ----------
+
+  function registerTrack(url, headersJson) {
+    var headers = {};
+    try {
+      headers = JSON.parse(headersJson || '{}') || {};
+    } catch (e) {}
+    var clean = {};
+    for (var key in headers) {
+      if (has(headers, key) && typeof headers[key] === 'string') {
+        clean[key] = headers[key];
+      }
+    }
+    var abs = null;
+    try {
+      var u = new URL(String(url), location.href);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        var host = u.hostname.toLowerCase();
+        if (host !== APP_HOST && host !== '127.0.0.1' && host !== 'localhost') {
+          mediaHosts[host] = true;
+          abs = u.toString();
+        }
+      }
+    } catch (e) {}
+    if (!abs) return Promise.resolve();
+    return tauriInvoke('register_media_host', { url: abs, headers: clean }).catch(function () {});
+  }
+
+  function wrapAurisShaka(orig) {
+    if (!orig || typeof orig.load !== 'function') return orig;
+    if (orig.__aurisWrapped) return orig;
+    var wrappedLoad = function (url, headersJson, mimeType) {
+      return registerTrack(url, headersJson).then(function () {
+        return orig.load(url, headersJson, mimeType);
+      });
+    };
+    if (typeof Proxy === 'function') {
+      return new Proxy(orig, {
+        get: function (target, prop) {
+          if (prop === 'load') return wrappedLoad;
+          if (prop === '__aurisWrapped') return true;
+          var value = target[prop];
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+      });
+    }
+    var copy = { __aurisWrapped: true, load: wrappedLoad };
+    for (var key in orig) {
+      if (has(orig, key) && key !== 'load') copy[key] = orig[key];
+    }
+    return copy;
+  }
+
+  var shakaBridge = null;
+  try {
+    Object.defineProperty(window, 'AurisShaka', {
+      configurable: true,
+      enumerable: true,
+      get: function () {
+        return shakaBridge;
+      },
+      set: function (value) {
+        shakaBridge = wrapAurisShaka(value);
+      }
+    });
+  } catch (e) {}
+
+  // ---------- Estado de reproducción ----------
+
+  var lastPlayback = { isPlaying: null, title: null };
+
+  function syncPlayback(force) {
+    var isPlaying = false;
+    try {
+      var video = document.getElementById('auris-shaka-video') || document.querySelector('video');
+      isPlaying = !!(video && !video.paused && !video.ended);
+    } catch (e) {}
+    var title = String(D.title || 'AurisTV');
+    if (!force && isPlaying === lastPlayback.isPlaying && title === lastPlayback.title) {
+      return;
+    }
+    lastPlayback.isPlaying = isPlaying;
+    lastPlayback.title = title;
+    tauriInvoke('update_playback_state', { isPlaying: isPlaying, title: title }).catch(function () {});
+  }
+
+  ['play', 'pause', 'ended', 'emptied'].forEach(function (evt) {
+    document.addEventListener(
+      evt,
+      function () {
+        syncPlayback(false);
+      },
+      true
+    );
+  });
+
+  // La Fase 4 (puente Dart) puede actualizar `__AURIS_DESKTOP__.title` y pedir
+  // el reenvío del estado sin esperar a un evento del <video>.
+  D.refreshPlaybackState = function () {
+    syncPlayback(true);
+  };
+
+  // ---------- Login social ----------
+
+  function isOauthAuthorize(u) {
+    var host = u.hostname.toLowerCase();
+    if (host === 'anilist.co' && u.pathname === '/api/v2/oauth/authorize') return true;
+    if ((host === 'simkl.com' || host === 'www.simkl.com') && u.pathname === '/oauth/authorize') {
+      return true;
+    }
+    return false;
+  }
+
+  function fakePopup() {
+    return {
+      closed: false,
+      close: function () {
+        this.closed = true;
+      },
+      focus: function () {},
+      blur: function () {},
+      postMessage: function () {}
+    };
+  }
+
+  if (typeof window.open === 'function') {
+    var origWindowOpen = window.open;
+    window.open = function (url, target, features) {
+      try {
+        var u = new URL(String(url), location.href);
+        if (isOauthAuthorize(u)) {
+          u.searchParams.set('redirect_uri', OAUTH_REDIRECT_URI);
+          tauriInvoke('open_oauth_popup', { url: u.toString() }).catch(function (err) {
+            console.error('[auris-desktop] open_oauth_popup:', err);
+          });
+          return fakePopup();
+        }
+      } catch (e) {}
+      return origWindowOpen.apply(window, arguments);
+    };
+  }
+
+  // ---------- Eventos de Tauri (barra de tareas / bandeja / OAuth) ----------
+
+  whenTauri(function (T) {
+    if (!T.event || typeof T.event.listen !== 'function') return;
+
+    T.event.listen('taskbar-media-action', function (event) {
+      var action = event && event.payload;
+      if (action === 'toggle_play') {
+        var playing = false;
+        try {
+          if (window.AurisShaka && typeof window.AurisShaka.state === 'function') {
+            playing = !!JSON.parse(window.AurisShaka.state()).playing;
+          }
+        } catch (e) {}
+        try {
+          if (window.AurisShaka) {
+            if (playing) window.AurisShaka.pause();
+            else window.AurisShaka.play();
+          }
+        } catch (e) {}
+        syncPlayback(false);
+      } else if (action === 'next' || action === 'prev') {
+        var isNext = action === 'next';
+        try {
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: isNext ? 'n' : 'p',
+              code: isNext ? 'KeyN' : 'KeyP',
+              bubbles: true,
+              cancelable: true
+            })
+          );
+        } catch (e) {}
+      }
+    });
+
+    T.event.listen('oauth-callback-url', function (event) {
+      var url = event && event.payload;
+      if (!url) return;
+      var detail = { type: 'authorization_response', response: String(url) };
+      try {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: detail,
+            origin: location.origin,
+            source: window
+          })
+        );
+      } catch (e) {
+        try {
+          var ev = document.createEvent('MessageEvent');
+          ev.initMessageEvent('message', false, false, detail, location.origin, '', window);
+          window.dispatchEvent(ev);
+        } catch (e2) {}
+      }
+    });
+  });
+})();

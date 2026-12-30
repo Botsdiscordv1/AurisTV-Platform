@@ -26,6 +26,7 @@ use crate::state::{self, ProxyState, APP_ORIGIN, DEFAULT_USER_AGENT};
 
 const MAX_REDIRECTS: usize = 8;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ALLORIGINS_BYTES: usize = 1024 * 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 20;
 
 /// Cabeceras del cliente que nunca se reenvían al upstream.
@@ -75,6 +76,7 @@ struct Ctx {
 pub fn router(state: Arc<ProxyState>) -> Router {
     let client = build_client(&state);
     Router::new()
+        .route("/allorigins", axum::routing::any(handle_allorigins))
         .fallback(handle)
         .with_state(Ctx { state, client })
 }
@@ -502,6 +504,92 @@ fn upstream_error(err: &reqwest::Error, origin_ok: bool) -> Response {
     } else {
         error_response(StatusCode::BAD_GATEWAY, "upstream_error", origin_ok)
     }
+}
+
+/// `/allorigins?url=...`: equivalente local de AllOrigins para el intercambio de
+/// token de AniList (el endpoint real no da CORS y AllOrigins está caído).
+/// Devuelve `{ "contents": "<cuerpo>" }` igual que `api.allorigins.win/get`.
+async fn handle_allorigins(State(ctx): State<Ctx>, req: Request) -> Response {
+    let (parts, _body) = req.into_parts();
+    let origin_ok = single_origin(&parts.headers) == Some(APP_ORIGIN);
+
+    if !token_valid(&ctx.state, &parts.uri, &parts.headers) {
+        return error_response(StatusCode::FORBIDDEN, "forbidden", origin_ok);
+    }
+    if parts.method == Method::OPTIONS {
+        return preflight_response(&parts.headers, origin_ok);
+    }
+    if parts.method != Method::GET && parts.method != Method::HEAD {
+        return error_response(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", origin_ok);
+    }
+
+    let Some(raw_target) = query_param(&parts.uri, "url").filter(|v| !v.is_empty()) else {
+        return error_response(StatusCode::BAD_REQUEST, "missing_url", origin_ok);
+    };
+    let Ok(target) = Url::parse(&raw_target) else {
+        return error_response(StatusCode::BAD_REQUEST, "invalid_url", origin_ok);
+    };
+    let scheme = target.scheme();
+    if scheme != "http" && scheme != "https" {
+        return error_response(StatusCode::BAD_REQUEST, "unsupported_scheme", origin_ok);
+    }
+    let Some(host) = state::normalized_host(&target) else {
+        return error_response(StatusCode::BAD_REQUEST, "invalid_url", origin_ok);
+    };
+    if let Some(ip) = literal_ip(&host) {
+        if is_blocked_ip(ip) && !ctx.state.allow_loopback() {
+            return error_response(StatusCode::FORBIDDEN, "blocked_host", origin_ok);
+        }
+    }
+    if !ctx.state.allow_loopback() && !is_allorigins_target(&host, target.path()) {
+        return error_response(StatusCode::FORBIDDEN, "host_not_allowed", origin_ok);
+    }
+
+    let upstream = match ctx
+        .client
+        .get(target.clone())
+        .header(header::ACCEPT, HeaderValue::from_static("application/json"))
+        .header(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"))
+        .header(header::USER_AGENT, HeaderValue::from_static(DEFAULT_USER_AGENT))
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) => return upstream_error(&err, origin_ok),
+    };
+    let bytes = match upstream.bytes().await {
+        Ok(bytes) => bytes,
+        Err(err) => return upstream_error(&err, origin_ok),
+    };
+    if bytes.len() > MAX_ALLORIGINS_BYTES {
+        return error_response(StatusCode::BAD_GATEWAY, "upstream_too_large", origin_ok);
+    }
+    eprintln!("[proxy] GET {host} (allorigins) -> {}", bytes.len());
+
+    let body = serde_json::json!({ "contents": String::from_utf8_lossy(&bytes) }).to_string();
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = StatusCode::OK;
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    add_cors(response.headers_mut(), origin_ok);
+    response
+}
+
+/// Hosts permitidos como destino de `/allorigins` (intercambio de token OAuth).
+fn is_allorigins_target(host: &str, path: &str) -> bool {
+    (host == "anilist.co" && path.starts_with("/api/v2/oauth/"))
+        || ((host == "api.simkl.com" || host == "simkl.com") && path.starts_with("/oauth/"))
+}
+
+/// Parámetro de query ya decodificado (p. ej. `url`).
+fn query_param(uri: &Uri, name: &str) -> Option<String> {
+    let raw = uri.path_and_query()?.as_str();
+    let parsed = Url::parse(&format!("http://local{raw}")).ok()?;
+    parsed
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
 }
 
 fn literal_ip(host: &str) -> Option<IpAddr> {
@@ -1304,6 +1392,65 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
+    }
+
+    fn pct(value: &str) -> String {
+        value
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn allorigins_requires_token_and_wraps_contents() {
+        let env = env().await;
+        let http = client();
+        let target = format!("{}/api/ping?x=1", env.up_base);
+        let base = format!("http://127.0.0.1:{}/allorigins?url={}", env.proxy_port, pct(&target));
+
+        let resp = http.get(&base).send().await.unwrap();
+        assert_eq!(resp.status(), 403);
+
+        let url = format!("{base}&_t={}", env.state.token());
+        let resp = http
+            .get(&url)
+            .header("origin", APP_ORIGIN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(
+            resp.headers().get("access-control-allow-origin").unwrap(),
+            APP_ORIGIN
+        );
+        let body = json_body(resp).await;
+        let contents: serde_json::Value =
+            serde_json::from_str(body["contents"].as_str().expect("contents string")).unwrap();
+        assert_eq!(contents["path"], "/api/ping");
+        assert_eq!(contents["query"], "x=1");
+    }
+
+    #[tokio::test]
+    async fn allorigins_rejects_hosts_outside_oauth_allowlist() {
+        let strict = Arc::new(ProxyState::new());
+        let (port, task) = start(strict.clone()).await.unwrap();
+        let target = "https://evil.example/oauth/token";
+        let url = format!(
+            "http://127.0.0.1:{port}/allorigins?url={}&_t={}",
+            pct(target),
+            strict.token()
+        );
+        let resp = client().get(url).send().await.unwrap();
+        assert_eq!(resp.status(), 403);
+        assert_eq!(json_body(resp).await["error"], "host_not_allowed");
+        task.abort();
+        strict.abort_server();
     }
 
     #[tokio::test]

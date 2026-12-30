@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod oauth;
 mod proxy;
 mod state;
 
@@ -30,8 +31,9 @@ fn main() {
             app.manage(state.clone());
 
             let token = serde_json::to_string(state.token()).unwrap_or_else(|_| "\"\"".to_string());
+            let desktop_js = include_str!("../web/auris_desktop.js");
             let script = format!(
-                "window.__AURIS_DESKTOP__ = {{ port: {port}, token: {token}, origin: location.origin }};"
+                "window.__AURIS_DESKTOP__ = {{ port: {port}, token: {token}, origin: location.origin }};\n{desktop_js}"
             );
             WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("AurisTV")
@@ -45,7 +47,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_proxy_info,
             commands::register_media_host,
-            commands::update_playback_state
+            commands::update_playback_state,
+            commands::open_oauth_popup
         ])
         .build(tauri::generate_context!())
         .expect("error while running AurisTV");
