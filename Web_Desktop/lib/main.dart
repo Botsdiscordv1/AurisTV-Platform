@@ -11,7 +11,6 @@ import 'package:auris_core/auris_core.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'shared/widgets/min_width_wrapper.dart';
-import 'features/windows/presentation/windows_web_wrapper.dart';
 import 'core/utils/url_utils.dart';
 import 'core/player/shaka_player.dart';
 import 'features/sports/sports_channel_launcher.dart';
@@ -84,9 +83,8 @@ Future<void> main() async {
         // embed se abre en el navegador del sistema (mismo comportamiento
         // embed que PlayerRequest en estas plataformas).
         sportsChannelLauncherProvider.overrideWithValue(launchSportsChannel),
-        // Ficha del evento deportivo: en Web vive en la ruta limpia
-        // `/sports/<id>` (compartible y refrescable). Fuera de GoRouter
-        // (escritorio nativo, que usa un MaterialApp sin router) caemos al
+        // Ficha del evento deportivo: vive en la ruta limpia `/sports/<id>`
+        // (compartible y refrescable). Sin GoRouter por encima caemos al
         // `MaterialPageRoute` de siempre.
         sportsDetailOpenerProvider.overrideWithValue(
           (context, event, onChannelSelected) {
@@ -119,16 +117,6 @@ class AurisApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Si estamos en Windows (y no es Web), usamos el Wrapper de Alto Rendimiento
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      return MaterialApp(
-        title: 'AurisTV Desktop',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.dark,
-        home: const WindowsWebWrapper(),
-      );
-    }
-
     return MaterialApp.router(
       title: 'AurisTV',
       debugShowCheckedModeBanner: false,

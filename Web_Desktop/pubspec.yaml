@@ -39,7 +39,6 @@ dependencies:
   web: ^1.1.0
   skeletonizer: ^3.0.0
   volume_controller: ^3.7.1
-  webview_win_floating: ^3.0.3
   flutter_appauth: ^13.0.0
   flutter_secure_storage: ^11.2.0
   fullscreen_window: ^1.2.1

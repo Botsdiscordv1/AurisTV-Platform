@@ -11,7 +11,7 @@ El proyecto está dividido en los siguientes módulos y directorios principales:
 *   **`Core/`**: El cerebro del sistema. Contiene `auris_core` con modelos de datos, servicios de API (Supabase, Dio), persistencia local (Hive CE) y lógica compartida.
 *   **`Movil/`**: Aplicación Flutter optimizada para smartphones y tablets (Android / iOS). Incluye soporte para **motor de reproducción dual** (`media_kit` / MPV y `ExoPlayer` / Media3), casting, perfiles de usuario, deportes y actualizador in-app.
 *   **`TV/`**: Versión específica optimizada para Android TV / Google TV, diseñada para navegación por control remoto (D-Pad).
-*   **`Web_Desktop/`**: Implementación optimizada para navegadores web y aplicaciones de escritorio (Windows / macOS / Linux).
+*   **`Web_Desktop/`**: Implementación optimizada para navegadores web. En Windows se empaqueta como app de escritorio con Flutter web + Tauri.
 *   **`AurisSDK/`**: Utilidades y SDK compartido para la integración de plataformas.
 *   **`Document/` & `docs/`**: Documentación técnica del proyecto.
 
@@ -26,7 +26,7 @@ E:/AurisTV_plataformas/
 │       └── auris_core/            # Lógica central del sistema
 ├── Movil/                         # App Flutter Móvil (Android/iOS) - Motor Dual (MediaKit/ExoPlayer)
 ├── TV/                            # App Flutter para Android TV
-├── Web_Desktop/                   # App Flutter para Web y Desktop
+├── Web_Desktop/                   # App Flutter para Web y Desktop (Windows: Flutter web + Tauri)
 ├── AurisSDK/                      # SDK y utilidades de integración
 ├── Document/                      # Documentación y guías
 └── README.md                      # Esta guía general

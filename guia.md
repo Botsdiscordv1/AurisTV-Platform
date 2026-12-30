@@ -1,7 +1,7 @@
 # Guía de Release (AurisTV Platform)
 
 Repositorio: `https://github.com/Botsdiscordv1/AurisTV-Platform.git`
-Plataformas: `Movil` (Android/iOS), `TV` (Google TV), `Web_Desktop` (Web/Windows).
+Plataformas: `Movil` (Android/iOS), `TV` (Google TV), `Web_Desktop` (Web/Windows con Flutter web + Tauri).
 La app tiene **actualizador in-app**: descarga el APK de la última release de GitHub y lo instala.
 
 ---
