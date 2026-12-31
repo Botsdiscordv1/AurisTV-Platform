@@ -1,91 +1,74 @@
-# 🚀 AurisTV - Ecosistema Multimedia Multiplataforma
+<div align="center">
 
-Este repositorio contiene el ecosistema completo de **AurisTV**, organizado bajo una arquitectura de **Monorepo**. Esta estructura separa la lógica de negocio central (Core) de las implementaciones visuales para cada factor de forma y dispositivo, permitiendo una máxima reutilización de código y mantenimiento modular.
+<img src="Movil/assets/icons/auris-tv-icon.png" width="120" height="120" alt="AurisTV Logo">
 
----
+# AurisTV
 
-## 🏗️ Arquitectura del Ecosistema
+### **Plataforma multimedia personal ultrarrápida, moderna y adaptativa.**
 
-El proyecto está dividido en los siguientes módulos y directorios principales:
+Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Google TV, Web y Desktop sin comprometer rendimiento.
 
-*   **`Core/`**: El cerebro del sistema. Contiene `auris_core` con modelos de datos, servicios de API (Supabase, Dio), persistencia local (Hive CE) y lógica compartida.
-*   **`Movil/`**: Aplicación Flutter optimizada para smartphones y tablets (Android / iOS). Incluye soporte para **motor de reproducción dual** (`media_kit` / MPV y `ExoPlayer` / Media3), casting, perfiles de usuario, deportes y actualizador in-app.
-*   **`TV/`**: Versión específica optimizada para Android TV / Google TV, diseñada para navegación por control remoto (D-Pad).
-*   **`Web_Desktop/`**: Implementación optimizada para navegadores web. En Windows se empaqueta como app de escritorio con Flutter web + Tauri (portable, requiere WebView2 Evergreen Runtime).
-*   **`AurisSDK/`**: Utilidades y SDK compartido para la integración de plataformas.
-*   **`Document/` & `docs/`**: Documentación técnica del proyecto.
+[![Release](https://img.shields.io/github/v/release/Botsdiscordv1/AurisTV-Platform?style=flat-square&color=ef7a1e)](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Botsdiscordv1/AurisTV-Platform/total?style=flat-square&color=blue)](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](https://github.com/Botsdiscordv1/AurisTV-Platform/blob/main/LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20TV%20%7C%20Windows%20%7C%20Web-orange?style=flat-square)]()
 
----
+[Descargar Releases](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest) • [Características](#-características-principales) • [Capturas de Pantalla](#-capturas-de-pantalla) • [Tecnologías](#️-tecnologías-utilizadas)
 
-## 📁 Estructura General del Monorepo
-
-```text
-E:/AurisTV_plataformas/
-├── Core/
-│   └── packages/
-│       └── auris_core/            # Lógica central del sistema
-├── Movil/                         # App Flutter Móvil (Android/iOS) - Motor Dual (MediaKit/ExoPlayer)
-├── TV/                            # App Flutter para Android TV
-├── Web_Desktop/                   # App Flutter para Web y Desktop (Windows: Flutter web + Tauri)
-├── AurisSDK/                      # SDK y utilidades de integración
-├── Document/                      # Documentación y guías
-└── README.md                      # Esta guía general
-```
+</div>
 
 ---
 
-## ⚙️ Destacados Recientes (Módulo Móvil)
+## 🚀 Características Principales
 
-- **Motor de Reproducción Dual:** Configuración sencilla en [Movil/lib/core/config/player_config.dart](file:///E:/AurisTV_plataformas/Movil/lib/core/config/player_config.dart) para alternar entre **ExoPlayer (Media3)** y **MediaKit (MPV)** mediante la constante `kSelectedPlayerEngine`.
-- **Casting y Control Remoto:** Integración completa con Chromecast y control remoto virtual D-Pad.
-- **Gestión de Perfiles y Avatares:** Catálogo dinámico de avatares y perfiles personalizados.
-
----
-
-## 🚀 Guía de Desarrollo
-
-### Requisitos
-*   Flutter SDK (v3.3.0 o superior)
-*   Dart SDK (v3.3.0 o superior)
-
-### Inicialización y Dependencias
-Para cada submódulo (`Movil`, `TV`, `Web_Desktop`), asegúrate de resolver las dependencias locales y remotas:
-
-```bash
-cd Movil
-flutter pub get
-```
-
-### Ejecutar la Versión Móvil
-```bash
-cd Movil
-flutter run -d <device-id>
-```
+- **Multiplataforma Nativa:** Experiencia unificada en **Móvil (Android/iOS)**, **Android TV / Google TV** (con navegación optimizada por control remoto D-Pad) y **Windows/Web** (potenciado con Tauri).
+- **Reproductor Multimedia Avanzado (ExoPlayer & MediaKit):** Soporte para múltiples fuentes, subtítulos personalizados, gestos de volumen/brillo, boost de audio (*LoudnessEnhancer*) e iluminación ambiental cinemática.
+- **Sistema de Casting Local y Remoto:** Transmisión fluida entre dispositivos, selector de dispositivos y control remoto virtual D-Pad.
+- **Gestión Avanzada de Perfiles y Avatares:** Creación, edición y selección de perfiles de usuario con avatares personalizados.
+- **Módulo de Deportes y Playlists M3U:** Guía de programación en vivo (`schedule_screen`), eventos deportivos en vivo y gestión de listas M3U personalizadas.
+- **Actualizador In-App:** Sistema integrado para verificar, descargar e instalar actualizaciones automáticamente con APKs firmados de producción (`upload-keystore.jks`).
 
 ---
 
-## 🌐 Despliegue (Cloudflare Pages)
+## 📸 Capturas de Pantalla
 
-Este repositorio está configurado para desplegarse automáticamente en **Cloudflare Pages**. 
+<div align="center">
 
-**Configuración de Build en Cloudflare:**
-- **Root directory:** `/`
-- **Build command:** `cd Web_Desktop && flutter build web --release --base-href /Web/`
-- **Build output directory:** `/Web_Desktop/build/web`
+### 📱 Aplicación Móvil & Web/Desktop
+| Pantalla Principal (Home) | Reproductor & Ambient Lighting |
+| :----------------------------------------------------------: | :---------------------------------------------------------: |
+| *[Añadir captura de Home]* | *[Añadir captura de Player]* |
 
----
+### 📺 Android TV & Google TV
+| Interfaz Adaptativa (TV) | Guía de Programación & Deportes |
+| :----------------------------------------------------------: | :---------------------------------------------------------: |
+| *[Añadir captura de TV Home]* | *[Añadir captura de Schedule]* |
 
-## ⚠️ Nota para usuarios de Windows (SmartScreen)
-
-Al descargar e iniciar la aplicación de escritorio en Windows por primera vez, es posible que aparezca una ventana azul de **Windows SmartScreen** indicando que la aplicación es de un *"Editor desconocido"*. Esto ocurre porque se trata de una aplicación comunitaria y abierta de código libre (sin firmar digitalmente con certificados comerciales de pago).
-
-Para iniciar la aplicación con total tranquilidad:
-1. Haz clic en el enlace **"Más información"** que aparece en el cuadro de advertencia.
-2. Haz clic en el botón **"Ejecutar de todas formas"**.
-
----
-© 2026 AurisTV - Multimedia Personal
-
+</div>
 
 ---
 
+## 🛠️ Tecnologías Utilizadas
+
+- **Framework:** Flutter (Material Design 3)
+- **Escritorio:** Tauri (Rust) + Web
+- **Gestión de Estado:** Riverpod
+- **Enrutamiento:** GoRouter
+- **Reproductor:** ExoPlayer (Android) / MediaKit / Shaka Player
+- **Persistencia:** Hive CE, Flutter Secure Storage
+- **Backend & Auth:** Supabase
+
+---
+
+## 📦 Descarga e Instalación
+
+Dirígete a la sección de [Releases](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest) para descargar:
+- **APKs de Móvil** (`app-mobile-app-*-release.apk`)
+- **APKs de Android TV** (`app-tv-app-*-release.apk`)
+- **Instalador de Windows Desktop** (`auristv-windows-x64.zip`)
+
+---
+
+## 📄 Licencia
+
+Este proyecto está bajo la licencia **GPL-3.0**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
