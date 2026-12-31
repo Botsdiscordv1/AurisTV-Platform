@@ -52,7 +52,7 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 
 ### 🖥️ Reproductor Multimedia
 * **Modo Serie (con columna de episodios y selector al lado):**
-<img src="docs/screenshots/anime_player.png" width="90%" alt="Anime Player">
+<img src="docs/screenshots/anime_player_v2.png" width="90%" alt="Anime Player">
 
 * **Modo Película / Teatro (Reproductor inmersivo):**
 <img src="docs/screenshots/movie_player.png" width="90%" alt="Movie Player">
