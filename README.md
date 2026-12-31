@@ -81,7 +81,7 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 Dirígete a la sección de [Releases](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest) para descargar:
 - **APKs de Móvil** (`app-mobile-app-*-release.apk`)
 - **APKs de Android TV** (`app-tv-app-*-release.apk`)
-- **Instalador de Windows Desktop** (`auristv-windows-x64.zip`)
+- **Instalador de Windows Desktop** (`AurisTV-Windows-x64.exe`)
 
 ---
 

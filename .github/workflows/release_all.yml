@@ -157,15 +157,15 @@ jobs:
         working-directory: ./Web_Desktop/src-tauri
         run: cargo build --release
 
-      - name: Compress Windows Build
+      - name: Prepare Windows Executable
         run: |
-          Compress-Archive -Path "Web_Desktop/src-tauri/target/release/AurisTV.exe" -DestinationPath "auristv-windows-x64.zip"
+          Copy-Item "Web_Desktop/src-tauri/target/release/AurisTV.exe" -Destination "AurisTV-Windows-x64.exe" -Force
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: auristv-windows-x64.zip
+          path: AurisTV-Windows-x64.exe
 
   release:
     name: Publish GitHub Release
@@ -201,7 +201,7 @@ jobs:
           files: |
             artifacts/mobile/*.apk
             artifacts/tv/*.apk
-            artifacts/windows/*.zip
+            artifacts/windows/*.exe
           body_path: RELEASE_NOTES.md
           tag_name: ${{ github.ref_name }}
           draft: false
