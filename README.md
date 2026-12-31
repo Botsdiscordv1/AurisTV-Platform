@@ -50,7 +50,7 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 ### 🖥️ Reproducción con Trailer Activo
 <img src="docs/screenshots/content_trailer.png" width="90%" alt="Content Trailer">
 
-### 🖥️ Reproductor Multimedia (Player)
+### 🖥️ Reproductor Multimedia
 <img src="docs/screenshots/player.png" width="90%" alt="Player">
 
 ### 🖥️ Reproductor de Anime Dedicado
