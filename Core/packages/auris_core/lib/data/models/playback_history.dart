@@ -284,8 +284,13 @@ extension PlaybackHistoryToDetailParams on PlaybackHistory {
     String? resolvedUrl = url;
     if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
       resolvedUrl = cleanSeriesUrl(resolvedUrl);
-      if (isEpisodeUrl(resolvedUrl)) {
-        final altSeries = alternativeSources?.firstWhereOrNull((s) => !isEpisodeUrl(s.url) && isHttpUrl(s.url));
+      // Sanación: si la URL guardada es un stream ya resuelto (proxy HLS)
+      // o una URL de episodio, se sustituye por la página real de la serie
+      // entre las fuentes alternativas. Sin esto, "Continuar Viendo" reabría
+      // `.../stream.m3u8/1?url=...` → extract vacío → spinner infinito.
+      if (isEpisodeUrl(resolvedUrl) || isResolvedStreamUrl(resolvedUrl)) {
+        final altSeries = alternativeSources?.firstWhereOrNull((s) =>
+            !isEpisodeUrl(s.url) && !isResolvedStreamUrl(s.url) && isHttpUrl(s.url));
         if (altSeries != null) {
           resolvedUrl = altSeries.url;
         }

@@ -11,6 +11,21 @@ bool isEpisodeUrl(String? url) {
   return RegExp(r'/episodios?/|/ver/|-\d+x\d+|\b-s\d+e\d+\b|/capitulo/|/episode/|/temporada-\d+/episodio-\d+').hasMatch(l);
 }
 
+/// Detecta una URL de stream **ya resuelta** (proxy HLS/MP4 del backend),
+/// que no es una página fuente navegable.
+///
+/// Guardar estas URL en el historial rompía la reanudación: al volver a
+/// abrirla, el extractor las raspa como si fueran página (p.ej. AnimeAV1),
+/// devuelve vacío y el player se queda en el spinner para siempre.
+/// Ejemplo tóxico: `.../api/hls/stream.m3u8/1?url=...`.
+bool isResolvedStreamUrl(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final l = url.toLowerCase();
+  return l.contains('/api/hls/stream.m3u8') ||
+      l.contains('/api/hls/stream.mp4') ||
+      RegExp(r'\.(m3u8|mp4)\?url=').hasMatch(l);
+}
+
 /// Convierte una URL de episodio a la URL canónica de la serie principal si es posible
 String cleanSeriesUrl(String url) {
   if (url.isEmpty) return url;

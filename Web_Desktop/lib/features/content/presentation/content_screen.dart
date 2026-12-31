@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -970,158 +971,199 @@ class _ThemeCard extends StatefulWidget {
 }
 
 class _ThemeCardState extends State<_ThemeCard> {
-  bool _isHovered = false;
+  /// Hover con `ValueNotifier` (mismo patrón que `FocusableWideCard` de home)
+  /// para no reconstruir el árbol completo en cada entrada/salida del ratón.
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
 
-  @override Widget build(BuildContext context) {
-    final isMobile = context.isMobile; 
-    String? img = ApiEndpoints.proxyImage(
-      (widget.theme.imageUrl?.isNotEmpty == true) ? widget.theme.imageUrl! : widget.fallbackImage,
-      width: 1280,
-    );
-    final bool isSelected = !isMobile && _isHovered;
+  /// Foco por teclado (Tab): casa con el hover para marcar el estado activo.
+  bool _focused = false;
 
-    return MouseRegion(
-      hitTestBehavior: HitTestBehavior.opaque,
-      onEnter: (_) {
-        if (mounted && !_isHovered) setState(() => _isHovered = true);
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
+
+  /// Imagen de la tarjeta: frame del OP/ED o backdrop de respaldo.
+  String? get _imageUrl => ApiEndpoints.proxyImage(
+        (widget.theme.imageUrl?.isNotEmpty == true) ? widget.theme.imageUrl! : widget.fallbackImage,
+        width: 1280,
+      );
+
+  /// Abre el reproductor con el tema (OP/ED). Lo comparten el clic del ratón y
+  /// la activación por teclado (Enter/Espacio), igual que el resto de tarjetas.
+  void _openTheme() {
+    String url = widget.theme.videoUrl;
+    final typeLabel = widget.isOP ? 'OP' : 'ED';
+    final posterUrl = _imageUrl ?? widget.fallbackImage;
+    if (!url.startsWith('http')) {
+      url = 'https://www.youtube.com/watch?v=$url';
+      final player = PlayerRequest(
+        contentId: widget.theme.title,
+        sourceUrl: url,
+        source: 'YouTube',
+        episode: typeLabel,
+        serverName: 'YouTube',
+        totalEpisodes: 1,
+        logoUrl: widget.logoUrl,
+        posterUrl: posterUrl,
+        bannerUrl: widget.fallbackImage,
+        title: widget.animeTitle,
+        episodeTitle: widget.theme.title,
+      );
+      UrlUtils.openPlayer(context, player);
+    } else {
+      final url720 = widget.theme.video720 ?? '';
+      final url1080 = widget.theme.video1080 ?? '';
+
+      // Para evitar colisiones y doble inicialización del motor de audio,
+      // abrimos la pantalla directamente pasándole los metadatos correctos sin pasar por la precarga redundante.
+      // UrlUtils.openPlayer lo abre en la ruta limpia `/watch` (URL compartible).
+      final player = PlayerRequest(
+        contentId: widget.theme.title,
+        sourceUrl: url,
+        source: 'Themes',
+        episode: typeLabel,
+        serverName: 'Themes',
+        totalEpisodes: 1,
+        logoUrl: widget.logoUrl,
+        posterUrl: posterUrl,
+        bannerUrl: widget.fallbackImage,
+        video720: url720.isNotEmpty ? url720 : null,
+        video1080: url1080.isNotEmpty ? url1080 : null,
+        title: widget.animeTitle, // Pasamos el título del anime a través del nuevo parámetro
+        episodeTitle: widget.theme.title, // El título del OP/ED es el IRIS OUT, etc.
+      );
+      UrlUtils.openPlayer(context, player);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = context.isMobile;
+    final String? img = _imageUrl;
+
+    return Focus(
+      // Foco por teclado (Tab): la tarjeta se trae a la vista dentro del
+      // scroll del tab, igual que `FocusablePosterCard` de home.
+      onFocusChange: (focused) {
+        if (!mounted) return;
+        if (focused) {
+          context.findRenderObject()?.showOnScreen(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+              );
+        }
+        setState(() => _focused = focused);
       },
-      onExit: (_) {
-        if (mounted && _isHovered) setState(() => _isHovered = false);
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.space)) {
+          _openTheme();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
-      onHover: (_) {
-        if (mounted && !_isHovered) setState(() => _isHovered = true);
-      },
-      child: GestureDetector(
-        onTap: () {
-          String url = widget.theme.videoUrl; final typeLabel = widget.isOP ? 'OP' : 'ED';
-          final posterUrl = img ?? widget.fallbackImage;
-          if (!url.startsWith('http')) { 
-            url = 'https://www.youtube.com/watch?v=$url'; 
-            final player = PlayerRequest(
-              contentId: widget.theme.title,
-              sourceUrl: url,
-              source: 'YouTube',
-              episode: typeLabel,
-              serverName: 'YouTube',
-              totalEpisodes: 1,
-              logoUrl: widget.logoUrl,
-              posterUrl: posterUrl,
-              bannerUrl: widget.fallbackImage,
-              title: widget.animeTitle,
-              episodeTitle: widget.theme.title,
+      child: MouseRegion(
+        hitTestBehavior: HitTestBehavior.opaque,
+        onEnter: (_) {
+          if (!isMobile && mounted) _hovered.value = true;
+        },
+        onExit: (_) {
+          if (!isMobile && mounted) _hovered.value = false;
+        },
+        onHover: (_) {
+          if (!isMobile && !_hovered.value && mounted) _hovered.value = true;
+        },
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _hovered,
+          builder: (context, hovered, _) {
+            // Estado activo = hover del ratón o foco de teclado, la misma
+            // combinación que usa `FocusableWideCard` en home.
+            final bool isActive = hovered || _focused;
+            return GestureDetector(
+              onTap: _openTheme,
+              child: DisneyFocusShell(
+                active: isActive,
+                activeShadow: DisneyFocusTokens.shadowFor(context),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(DisneyFocusTokens.radius),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Imagen del frame: sin zoom propio, la escala 1.03 ya la
+                      // aplica `DisneyFocusShell`.
+                      LayoutBuilder(
+                        builder: (context, constraints) => CachedNetworkImage(
+                          imageUrl: img!,
+                          fit: BoxFit.cover,
+                          memCacheWidth: (constraints.maxWidth * MediaQuery.of(context).devicePixelRatio).round().clamp(1, 2048),
+                          errorWidget: (_, __, ___) => Container(color: Colors.white10),
+                        ),
+                      ),
+
+                      // Gradiente dinámico
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withOpacity(isActive ? 0.2 : 0.4),
+                              Colors.black.withOpacity(isActive ? 0.7 : 0.9),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Contenido central
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: EdgeInsets.all(isMobile ? 8 : 12),
+                            decoration: BoxDecoration(
+                              color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(isActive ? 1.0 : 0.8),
+                              shape: BoxShape.circle,
+                              boxShadow: isActive
+                                  ? [BoxShadow(color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(0.5), blurRadius: 10)]
+                                  : [],
+                            ),
+                            child: AurisIcon(AurisIcons.playFilled, color: Colors.white, size: isMobile ? 24 : 32),
+                          ),
+                          const SizedBox(height: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Text(
+                              widget.theme.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: isMobile ? 12 : 16),
+                            ),
+                          ),
+                          Text(
+                            widget.isOP ? 'OPENING' : 'ENDING',
+                            style: TextStyle(
+                              color: (widget.isOP ? Colors.blueAccent.shade100 : Colors.pinkAccent.shade100).withOpacity(0.8),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             );
-            UrlUtils.openPlayer(context, player);
-          }
-          else { 
-            String url720 = widget.theme.video720 ?? '';
-            String url1080 = widget.theme.video1080 ?? '';
-
-            // Para evitar colisiones y doble inicialización del motor de audio,
-            // abrimos la pantalla directamente pasándole los metadatos correctos sin pasar por la precarga redundante.
-            // UrlUtils.openPlayer lo abre en la ruta limpia `/watch` (URL compartible).
-            final player = PlayerRequest(
-              contentId: widget.theme.title,
-              sourceUrl: url,
-              source: 'Themes',
-              episode: typeLabel,
-              serverName: 'Themes',
-              totalEpisodes: 1,
-              logoUrl: widget.logoUrl,
-              posterUrl: posterUrl,
-              bannerUrl: widget.fallbackImage,
-              video720: url720.isNotEmpty ? url720 : null,
-              video1080: url1080.isNotEmpty ? url1080 : null,
-              title: widget.animeTitle, // Pasamos el título del anime a través del nuevo parámetro
-              episodeTitle: widget.theme.title, // El título del OP/ED es el IRIS OUT, etc.
-            );
-            UrlUtils.openPlayer(context, player);
-          }
-        }, 
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? Colors.white : Colors.white12, 
-              width: isSelected ? 2.5 : 1
-            ),
-            boxShadow: isSelected 
-              ? [BoxShadow(color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(0.2), blurRadius: 15, spreadRadius: 1)] 
-              : [],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Stack(
-              fit: StackFit.expand, 
-              children: [
-                // Imagen con Zoom (Estilo Home)
-                AnimatedScale(
-                  scale: isSelected ? 1.15 : 1.0,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                  child: LayoutBuilder(builder: (context, constraints) => CachedNetworkImage(
-                    imageUrl: img!,
-                    fit: BoxFit.cover,
-                    memCacheWidth: (constraints.maxWidth * MediaQuery.of(context).devicePixelRatio).round().clamp(1, 2048),
-                    errorWidget: (_, __, ___) => Container(color: Colors.white10),
-                  )),
-                ),
-                
-                // Gradiente Dinómico
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200), 
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter, 
-                      end: Alignment.bottomCenter, 
-                      colors: [
-                        Colors.black.withOpacity(isSelected ? 0.2 : 0.4), 
-                        Colors.black.withOpacity(isSelected ? 0.7 : 0.9)
-                      ]
-                    )
-                  )
-                ),
-                
-                // Contenido Central
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center, 
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: EdgeInsets.all(isMobile ? 8 : 12), 
-                      decoration: BoxDecoration(
-                        color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(isSelected ? 1.0 : 0.8), 
-                        shape: BoxShape.circle,
-                        boxShadow: isSelected ? [BoxShadow(color: (widget.isOP ? Colors.blueAccent : Colors.pinkAccent).withOpacity(0.5), blurRadius: 10)] : [],
-                      ), 
-                      child: AurisIcon(AurisIcons.playFilled, color: Colors.white, size: isMobile ? 24 : 32)
-                    ),
-                    const SizedBox(height: 12), 
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8), 
-                      child: Text(
-                        widget.theme.title, 
-                        maxLines: 1, 
-                        overflow: TextOverflow.ellipsis, 
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: isMobile ? 12 : 16)
-                      )
-                    ),
-                    Text(
-                      widget.isOP ? 'OPENING' : 'ENDING', 
-                      style: TextStyle(
-                        color: (widget.isOP ? Colors.blueAccent.shade100 : Colors.pinkAccent.shade100).withOpacity(0.8), 
-                        fontSize: 10, 
-                        fontWeight: FontWeight.w900
-                      )
-                    )
-                  ]
-                ),
-              ]
-            )
-          )
-        )
-      )
+          },
+        ),
+      ),
     );
   }
 }
@@ -1553,7 +1595,12 @@ class _ContentScreenState extends ConsumerState<ContentScreen> with WidgetsBindi
   }
 
   String _episodeUrlFor(EpisodeInfo? ep, String baseUrl, String source, int epNum) {
-    if (ep != null && ep.url.isNotEmpty) return ep.url;
+    // Una URL de episodio que ya es un stream resuelto (proxy HLS) no es
+    // navegable: se descarta para reconstruir la URL de página real desde
+    // `baseUrl`. Evita sembrar el watch con `.../stream.m3u8/1?url=...`.
+    if (ep != null && ep.url.isNotEmpty && !isResolvedStreamUrl(ep.url)) {
+      return ep.url;
+    }
     return buildEpisodeUrl(baseUrl, source, epNum);
   }
 
@@ -4607,8 +4654,8 @@ void _openPlayer(PlayerRequest player) {
 
     if (ops.isEmpty && eds.isEmpty) return [const SliverToBoxAdapter(child: Center(child: Padding(padding: EdgeInsets.only(top: 40), child: Text('No hay temas musicales disponibles', style: TextStyle(color: const Color(0xFFA5A5AA), fontSize: 18)))))];
     return [
-      if (ops.isNotEmpty) ...[ SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: hPadding), child: Text('Openings', style: TextStyle(color: Colors.white, fontSize: isMobile ? 20 : 24, fontWeight: FontWeight.bold)))), const SliverToBoxAdapter(child: SizedBox(height: 16)), SliverPadding(padding: EdgeInsets.symmetric(horizontal: hPadding), sliver: SliverGrid(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: isMobile ? 2 : 4, mainAxisSpacing: 16, crossAxisSpacing: 16, childAspectRatio: 1.6), delegate: SliverChildBuilderDelegate((context, index) => _ThemeCard(theme: ops[index], isOP: true, fallbackImage: fallbackImg, animeTitle: animeTitle, logoUrl: logoUrl), childCount: ops.length))), const SliverToBoxAdapter(child: SizedBox(height: 32)) ],
-      if (eds.isNotEmpty) ...[ SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: hPadding), child: Text('Endings', style: TextStyle(color: Colors.white, fontSize: isMobile ? 20 : 24, fontWeight: FontWeight.bold)))), const SliverToBoxAdapter(child: SizedBox(height: 16)), SliverPadding(padding: EdgeInsets.symmetric(horizontal: hPadding), sliver: SliverGrid(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: isMobile ? 2 : 4, mainAxisSpacing: 16, crossAxisSpacing: 16, childAspectRatio: 1.6), delegate: SliverChildBuilderDelegate((context, index) => _ThemeCard(theme: eds[index], isOP: false, fallbackImage: fallbackImg, animeTitle: animeTitle, logoUrl: logoUrl), childCount: eds.length))), const SliverToBoxAdapter(child: SizedBox(height: 32)) ],
+      if (ops.isNotEmpty) ...[ SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: hPadding), child: Text('Openings', style: TextStyle(color: Colors.white, fontSize: isMobile ? 20 : 24, fontWeight: FontWeight.bold)))), const SliverToBoxAdapter(child: SizedBox(height: 16)), SliverPadding(padding: EdgeInsets.symmetric(horizontal: hPadding), sliver: SliverGrid(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: isMobile ? 2 : 4, mainAxisSpacing: 24, crossAxisSpacing: 24, childAspectRatio: 1.6), delegate: SliverChildBuilderDelegate((context, index) => _ThemeCard(theme: ops[index], isOP: true, fallbackImage: fallbackImg, animeTitle: animeTitle, logoUrl: logoUrl), childCount: ops.length))), const SliverToBoxAdapter(child: SizedBox(height: 32)) ],
+      if (eds.isNotEmpty) ...[ SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: hPadding), child: Text('Endings', style: TextStyle(color: Colors.white, fontSize: isMobile ? 20 : 24, fontWeight: FontWeight.bold)))), const SliverToBoxAdapter(child: SizedBox(height: 16)), SliverPadding(padding: EdgeInsets.symmetric(horizontal: hPadding), sliver: SliverGrid(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: isMobile ? 2 : 4, mainAxisSpacing: 24, crossAxisSpacing: 24, childAspectRatio: 1.6), delegate: SliverChildBuilderDelegate((context, index) => _ThemeCard(theme: eds[index], isOP: false, fallbackImage: fallbackImg, animeTitle: animeTitle, logoUrl: logoUrl), childCount: eds.length))), const SliverToBoxAdapter(child: SizedBox(height: 32)) ],
     ];
   }
 

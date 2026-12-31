@@ -7,6 +7,7 @@ import 'package:auris_core/auris_core.dart';
 import '../../../core/utils/app_fullscreen.dart';
 import '../../../core/utils/url_utils.dart';
 import '../../../core/utils/web_utils.dart';
+import '../../../core/desktop/desktop_bridge.dart';
 
 /// Pantalla WatchScreen para Web.
 ///
@@ -86,14 +87,82 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// Evita re-abrir el mismo stream en cada rebuild del árbol.
   String _lastOpenedUrl = '';
 
+  /// Si la extracción no devuelve ninguna URL reproducible, se muestra un
+  /// error con botón de reintento en vez del spinner infinito.
+  Timer? _resolveTimeout;
+  bool _resolveFailed = false;
+  int _resolveTimeoutRetries = 0;
+  static const Duration _resolveTimeoutDuration = Duration(seconds: 20);
+
+  ExtractParams _extractParams() => ExtractParams(
+        url: widget.sourceUrl,
+        source: widget.source,
+        category: widget.category,
+      );
+
+  /// (Re)inicia la vigilancia de la extracción para esta URL/episodio.
+  void _armResolveTimeout() {
+    _resolveTimeout?.cancel();
+    _resolveFailed = false;
+    _resolveTimeoutRetries = 0;
+    _resolveTimeout = Timer(_resolveTimeoutDuration, _checkResolveTimeout);
+  }
+
+  void _checkResolveTimeout() {
+    if (!mounted || _lastOpenedUrl.isNotEmpty) return;
+    final st = ref.read(extractStreamProvider(_extractParams()));
+    // Todavía emitiendo (SSE en curso): se da otra ventana antes de rendirse.
+    if (st.isLoading && _resolveTimeoutRetries < 2) {
+      _resolveTimeoutRetries++;
+      _resolveTimeout = Timer(_resolveTimeoutDuration, _checkResolveTimeout);
+      return;
+    }
+    final result = st.valueOrNull;
+    final empty = (result?.url ?? '').isEmpty && (result?.tracks.isEmpty ?? true);
+    if (st.hasError || empty) {
+      debugPrint('[WebWatch] Extracción sin URL tras $_resolveTimeoutDuration → UI de reintento');
+      setState(() => _resolveFailed = true);
+    }
+  }
+
+  void _retryResolve() {
+    ref.invalidate(extractStreamProvider(_extractParams()));
+    setState(() {
+      _lastOpenedUrl = '';
+      _resolveFailed = false;
+    });
+    _armResolveTimeout();
+  }
+
   @override
   void initState() {
     super.initState();
+    _armResolveTimeout();
     // Inicializar el player si no está activo (sin detener uno existente).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(activePlayerProvider.notifier).initPlayerIfNeeded();
       ref.read(activePlayerProvider.notifier).setUiState(PlayerUIState.full);
+      // Sincronizar título y miniatura con la barra de tareas / SMTC de Windows.
+      final title = widget.title ?? 'AurisTV';
+      DesktopBridge.setTitle(title);
+      // Subtítulo: info de episodio (solo para series). Para películas queda vacío.
+      final isEpisode = widget.episode != null && widget.episode!.isNotEmpty;
+      String subtitle = '';
+      if (isEpisode) {
+        final epNum = widget.episode!;
+        final epTitle = widget.episodeTitle;
+        if (epTitle != null && epTitle.isNotEmpty) {
+          subtitle = 'Episodio $epNum — $epTitle';
+        } else {
+          subtitle = 'Episodio $epNum';
+        }
+      }
+      DesktopBridge.setSubtitle(subtitle.isEmpty ? null : subtitle);
+      if (widget.posterUrl != null && widget.posterUrl!.isNotEmpty) {
+        // Usar ApiEndpoints.proxyImage si es una URL relativa; aquí enviamos tal cual.
+        DesktopBridge.setCoverUrl(widget.posterUrl);
+      }
       debugPrint('[WebWatch] initState: player inicializado.');
     });
 
@@ -110,6 +179,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   @override
   void dispose() {
+    _resolveTimeout?.cancel();
     _fullscreenSub?.cancel();
     if (_isFullscreen) {
       setAppFullscreen(false);
@@ -122,6 +192,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.sourceUrl != oldWidget.sourceUrl || widget.episode != oldWidget.episode) {
       _lastOpenedUrl = '';
+      _armResolveTimeout();
     }
   }
 
@@ -141,6 +212,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           ? result.url
           : (result.tracks.firstOrNull?.url ?? '');
 
+      if (resolvedUrl.isNotEmpty) {
+        // Resolvió: se cancela el reintento automático de fallo.
+        _resolveTimeout?.cancel();
+        _resolveFailed = false;
+      }
       if (resolvedUrl.isNotEmpty && _lastOpenedUrl != resolvedUrl) {
         _lastOpenedUrl = resolvedUrl;
         debugPrint('[WebWatch] Nueva URL resuelta: $resolvedUrl');
@@ -269,6 +345,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       // el episodio o la URL, forzando la carga limpia del nuevo episodio
       key: ValueKey('${widget.episode}_${resolvedUrl.isNotEmpty ? resolvedUrl : "__loading__"}'),
       sourceUrl: resolvedUrl,
+      // URL de la página fuente (pre-extract). El player la usa para el
+      // historial: sin ella guardaba `sourceUrl` (el stream ya resuelto) y
+      // la reanudación fallaba con spinner infinito.
+      detailUrl: widget.sourceUrl,
       source: widget.source,
       category: widget.category,
       contentId: widget.contentId,
@@ -341,9 +421,42 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       // colapsa a su alrededor. Moverlo de árbol recrearía su `State` y el
       // navegador pausaría el `<video>` al reinsertarlo en el DOM.
       isFullscreen: _isFullscreen,
-      playerWidget: cleanPlayerWidget,
+      // Sin URL reproducible (extract vacío) se sustituye el player por la
+      // UI de reintento: el player se quedaría en el spinner para siempre.
+      playerWidget: _resolveFailed ? _buildResolveError() : cleanPlayerWidget,
         ),
       ],
+    );
+  }
+
+  /// Error de extracción: enlace no reproducible + reintento.
+  Widget _buildResolveError() {
+    return Container(
+      color: Colors.black,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.link_off, color: Colors.white54, size: 46),
+          const SizedBox(height: 14),
+          const Text(
+            'No se pudo cargar el vídeo',
+            style: TextStyle(
+                color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'La fuente no devolvió un enlace reproducible.',
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 18),
+          ElevatedButton.icon(
+            onPressed: _retryResolve,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Reintentar'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -439,7 +552,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   void _handleEpisodeSelected(EpisodeInfo ep) {
     setState(() => _lastOpenedUrl = '');
-    final targetUrl = ep.url.isNotEmpty
+    _armResolveTimeout();
+    // Un `ep.url` que ya es un stream resuelto (proxy HLS) no es navegable:
+    // se reconstruye la URL de página real desde la URL actual de la pantalla.
+    final targetUrl = (ep.url.isNotEmpty && !isResolvedStreamUrl(ep.url))
         ? ep.url
         : buildEpisodeUrl(widget.sourceUrl, widget.source, ep.number);
     context.pushReplacement(_watchUri(

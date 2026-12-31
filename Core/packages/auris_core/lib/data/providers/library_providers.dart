@@ -226,8 +226,11 @@ SearchResult? historyToSeed(PlaybackHistory h) {
   if (!isHttpUrl(rawSeedUrl)) return null;
 
   String seedUrl = cleanSeriesUrl(rawSeedUrl);
-  if (isEpisodeUrl(seedUrl)) {
-    final altSeries = h.alternativeSources?.firstWhereOrNull((s) => !isEpisodeUrl(s.url) && isHttpUrl(s.url));
+  // Sanación idéntica a toUnifiedDetailParams: descarta streams ya resueltos
+  // (proxy HLS) y URLs de episodio en favor de la página real de la serie.
+  if (isEpisodeUrl(seedUrl) || isResolvedStreamUrl(seedUrl)) {
+    final altSeries = h.alternativeSources?.firstWhereOrNull((s) =>
+        !isEpisodeUrl(s.url) && !isResolvedStreamUrl(s.url) && isHttpUrl(s.url));
     if (altSeries != null) {
       seedUrl = altSeries.url;
     }
