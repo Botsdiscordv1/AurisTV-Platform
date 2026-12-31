@@ -3,6 +3,7 @@
 mod commands;
 mod oauth;
 mod proxy;
+mod smtc;
 mod state;
 mod taskbar;
 mod tray;
@@ -15,7 +16,30 @@ use state::ProxyState;
 
 const MAIN_WINDOW: &str = "main";
 
+/// Argumentos de WebView2 para esta ventana.
+///
+/// WebView2 (Chromium) registra su propia sesión SMTC cuando un `<video>`
+/// reproduce. Como el proceso `msedgewebview2.exe` no tiene AUMID ni acceso
+/// directo en el Menú Inicio, Windows muestra "Aplicación desconocida" en el
+/// volante de medios y roba los controles a la sesión de AurisTV.
+///
+/// `MediaKeysListenerManager::IsMediaKeysListenerManagerEnabled()` devuelve
+/// `base::FeatureList::IsEnabled(media::kHardwareMediaKeyHandling)` y solo
+/// entonces se crea el `SystemMediaControlsNotifier` de Windows: desactivar
+/// esa feature impide que Chromium se registre en SMTC.
+///
+/// Al usar `WebviewWindowBuilder::additional_browser_args` se REEMPLAZAN los
+/// argumentos por defecto de wry, así que hay que incluirlos de nuevo
+/// (`msWebOOUI`, `msPdfOOUI`, `msSmartScreenProtection`) junto con el
+/// `--autoplay-policy` que Tauri añade por defecto.
+const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
+                                     --autoplay-policy=no-user-gesture-required";
+
 fn main() {
+    // AUMID + acceso directo en el Menú Inicio: debe fijarse ANTES de crear
+    // la ventana para que Windows muestre "AurisTV" en el volante de medios.
+    smtc::preload_aumid_and_shortcut();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -42,6 +66,7 @@ fn main() {
                 .inner_size(1280.0, 720.0)
                 .min_inner_size(960.0, 540.0)
                 .use_https_scheme(true)
+                .additional_browser_args(WEBVIEW2_BROWSER_ARGS)
                 .initialization_script(script)
                 .build()?;
             let handle = app.handle();
@@ -49,6 +74,7 @@ fn main() {
             {
                 if let Ok(hwnd) = window.hwnd() {
                     taskbar::init(&handle, hwnd.0 as isize);
+                    smtc::init(&handle, hwnd.0 as isize);
                 }
             }
             tray::init(&handle);
@@ -58,6 +84,7 @@ fn main() {
             commands::get_proxy_info,
             commands::register_media_host,
             commands::update_playback_state,
+            commands::update_playback_timeline,
             commands::open_oauth_popup
         ])
         .build(tauri::generate_context!())

@@ -44,6 +44,28 @@ class DesktopBridge {
     }
   }
 
+  /// Actualiza el subtítulo (info de episodio) para el SMTC de Windows.
+  static void setSubtitle(String? subtitle) {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return;
+    desktop['subtitle'] = (subtitle ?? '').toJS;
+    final refresh = desktop['refreshPlaybackState'];
+    if (refresh is JSFunction) {
+      refresh.callAsFunction();
+    }
+  }
+
+  /// Actualiza la URL de la miniatura (cover art) para el SMTC de Windows.
+  static void setCoverUrl(String? url) {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return;
+    desktop['coverUrl'] = (url ?? '').toJS;
+    final refresh = desktop['refreshPlaybackState'];
+    if (refresh is JSFunction) {
+      refresh.callAsFunction();
+    }
+  }
+
   /// Inicializacion (no-op fuera de Tauri). Llamar una vez en main().
   static void init() {
     if (!_isDesktop) return;

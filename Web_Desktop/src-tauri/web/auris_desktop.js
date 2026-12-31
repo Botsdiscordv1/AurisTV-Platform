@@ -20,6 +20,8 @@
   if (window.__AURIS_DESKTOP_READY__) return;
   window.__AURIS_DESKTOP_READY__ = true;
   if (!D.title) D.title = 'AurisTV';
+  if (D.coverUrl === undefined) D.coverUrl = '';
+  if (D.subtitle === undefined) D.subtitle = '';
 
   var PROXY_ORIGIN = 'http://127.0.0.1:' + D.port;
   var PROXY_PORT = String(D.port);
@@ -262,21 +264,54 @@
 
   // ---------- Estado de reproducción ----------
 
-  var lastPlayback = { isPlaying: null, title: null };
+  var lastPlayback = { isPlaying: null, title: null, subtitle: null, coverUrl: null, pos: null, dur: null };
+
+  // SMTC solo acepta miniaturas http(s). Resolvemos las rutas relativas que
+  // llegan desde Dart contra la URL de la página para que Rust reciba siempre
+  // una URL absoluta (evita que la carátula se ignore en el volante de medios).
+  function toAbsoluteUrl(raw) {
+    var value = String(raw || '').trim();
+    if (!value) return '';
+    if (/^(https?:|data:)/i.test(value)) return value;
+    try {
+      return new URL(value, location.href).href;
+    } catch (e) {
+      return '';
+    }
+  }
 
   function syncPlayback(force) {
     var isPlaying = false;
+    var position = 0;
+    var duration = 0;
     try {
       var video = document.getElementById('auris-shaka-video') || document.querySelector('video');
-      isPlaying = !!(video && !video.paused && !video.ended);
+      if (video) {
+        isPlaying = !!(!video.paused && !video.ended);
+        position = video.currentTime || 0;
+        duration = isFinite(video.duration) ? video.duration : 0;
+      }
     } catch (e) {}
     var title = String(D.title || 'AurisTV');
-    if (!force && isPlaying === lastPlayback.isPlaying && title === lastPlayback.title) {
+    var subtitle = String(D.subtitle || '');
+    var coverUrl = toAbsoluteUrl(D.coverUrl);
+    if (!force && isPlaying === lastPlayback.isPlaying && title === lastPlayback.title && subtitle === lastPlayback.subtitle && coverUrl === lastPlayback.coverUrl && Math.abs(position - (lastPlayback.pos || 0)) < 1.0) {
       return;
     }
     lastPlayback.isPlaying = isPlaying;
     lastPlayback.title = title;
-    tauriInvoke('update_playback_state', { isPlaying: isPlaying, title: title }).catch(function () {});
+    lastPlayback.subtitle = subtitle;
+    lastPlayback.coverUrl = coverUrl;
+    lastPlayback.pos = position;
+    lastPlayback.dur = duration;
+    tauriInvoke('update_playback_state', {
+      isPlaying: isPlaying,
+      title: title,
+      subtitle: subtitle,
+      coverUrl: coverUrl,
+      position: position,
+      duration: duration
+    }).catch(function () {});
   }
 
   ['play', 'pause', 'ended', 'emptied'].forEach(function (evt) {
@@ -288,6 +323,20 @@
       true
     );
   });
+
+  // Posición/duración para la barra de progreso del volante de medios.
+  // Se envía ~1 vez por segundo con un comando ligero (no toca metadatos).
+  function syncTimeline() {
+    try {
+      var video = document.getElementById('auris-shaka-video') || document.querySelector('video');
+      if (!video) return;
+      var dur = isFinite(video.duration) ? video.duration : 0;
+      if (!(dur > 0)) return;
+      var pos = isFinite(video.currentTime) ? video.currentTime : 0;
+      tauriInvoke('update_playback_timeline', { position: pos, duration: dur }).catch(function () {});
+    } catch (e) {}
+  }
+  setInterval(syncTimeline, 1000);
 
   // La Fase 4 (puente Dart) puede actualizar `__AURIS_DESKTOP__.title` y pedir
   // el reenvío del estado sin esperar a un evento del <video>.

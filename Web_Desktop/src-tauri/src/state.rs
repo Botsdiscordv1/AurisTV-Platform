@@ -32,6 +32,8 @@ const MAX_TITLE_CHARS: usize = 60;
 pub struct PlaybackState {
     pub is_playing: bool,
     pub title: String,
+    pub subtitle: Option<String>,
+    pub cover_url: Option<String>,
 }
 
 pub struct ProxyState {
@@ -184,6 +186,20 @@ impl ProxyState {
         if let Ok(mut guard) = self.playback.write() {
             guard.is_playing = is_playing;
             guard.title = title;
+        }
+    }
+
+    /// Establece el subtítulo (info de episodio) para el SMTC.
+    pub fn set_subtitle(&self, subtitle: Option<String>) {
+        if let Ok(mut guard) = self.playback.write() {
+            guard.subtitle = subtitle;
+        }
+    }
+
+    /// Establece la URL de la miniatura (cover art) para el SMTC.
+    pub fn set_cover_url(&self, cover_url: Option<String>) {
+        if let Ok(mut guard) = self.playback.write() {
+            guard.cover_url = cover_url;
         }
     }
 
