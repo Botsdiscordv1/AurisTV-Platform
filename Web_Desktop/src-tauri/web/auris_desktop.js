@@ -199,6 +199,43 @@
     }
   } catch (e) {}
 
+  // Flutter web decodifica las imágenes creando un `<img crossOrigin="anonymous">`
+  // (HtmlImageElementCodec). Esa petición no pasa por XHR/fetch: se reescribe
+  // también para que llegue al proxy local con CORS válido para tauri.localhost.
+  // Antes iba directa al backend, cuyo ACAO solo admite auristv.dpdns.org.
+  try {
+    var imgProto = window.HTMLImageElement && window.HTMLImageElement.prototype;
+    if (imgProto) {
+      var imgSrcDesc = Object.getOwnPropertyDescriptor(imgProto, 'src');
+      if (imgSrcDesc && typeof imgSrcDesc.set === 'function' && typeof imgSrcDesc.get === 'function') {
+        Object.defineProperty(imgProto, 'src', {
+          configurable: true,
+          enumerable: imgSrcDesc.enumerable,
+          get: imgSrcDesc.get,
+          set: function (value) {
+            var rw = null;
+            try {
+              rw = rewrite(value);
+            } catch (e) {}
+            return imgSrcDesc.set.call(this, rw || value);
+          }
+        });
+      }
+      var origImgSetAttribute = window.Element && window.Element.prototype ? window.Element.prototype.setAttribute : null;
+      if (typeof origImgSetAttribute === 'function') {
+        imgProto.setAttribute = function (name, value) {
+          if (String(name).toLowerCase() === 'src') {
+            try {
+              var rw3 = rewrite(value);
+              if (rw3) value = rw3;
+            } catch (e) {}
+          }
+          return origImgSetAttribute.call(this, name, value);
+        };
+      }
+    }
+  } catch (e) {}
+
   // ---------- Registro de pistas (AurisShaka.load) ----------
 
   function registerTrack(url, headersJson) {
@@ -346,6 +383,28 @@
   // el reenvío del estado sin esperar a un evento del <video>.
   D.refreshPlaybackState = function () {
     syncPlayback(true);
+  };
+
+  // ---------- Actualizador automático ----------
+
+  D.checkUpdate = function () {
+    return tauriInvoke('check_update').then(function (info) {
+      return info ? JSON.stringify(info) : '';
+    });
+  };
+
+  D.downloadUpdate = function () {
+    return tauriInvoke('download_update');
+  };
+
+  D.getUpdateProgress = function () {
+    return tauriInvoke('get_update_progress').then(function (progress) {
+      return JSON.stringify(progress);
+    });
+  };
+
+  D.applyUpdate = function () {
+    return tauriInvoke('apply_update');
   };
 
   // ---------- Login social ----------

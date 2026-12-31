@@ -12,6 +12,7 @@ import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'shared/widgets/min_width_wrapper.dart';
 import 'shared/widgets/desktop_title_bar.dart';
+import 'shared/widgets/desktop_update_dialog.dart';
 import 'core/utils/url_utils.dart';
 import 'core/player/shaka_player.dart';
 import 'core/desktop/desktop_bridge.dart';
@@ -129,8 +130,9 @@ class AurisApp extends StatelessWidget {
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
         
-        return NotificationInitializer(
-          child: RemoteCommandListener(
+        return DesktopUpdateChecker(
+          child: NotificationInitializer(
+            child: RemoteCommandListener(
             child: MinWidthWrapper(
               minWidth: 360, 
               child: Column(
@@ -150,6 +152,7 @@ class AurisApp extends StatelessWidget {
               ),
             ),
           ),
+        ),
         );
       },
     );

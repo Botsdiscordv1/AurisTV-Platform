@@ -7,6 +7,7 @@ mod smtc;
 mod state;
 mod taskbar;
 mod tray;
+mod update;
 
 use std::sync::Arc;
 
@@ -100,7 +101,11 @@ fn main() {
             commands::register_media_host,
             commands::update_playback_state,
             commands::update_playback_timeline,
-            commands::open_oauth_popup
+            commands::open_oauth_popup,
+            update::check_update,
+            update::download_update,
+            update::get_update_progress,
+            update::apply_update
         ])
         .build(tauri::generate_context!())
         .expect("error while running AurisTV");

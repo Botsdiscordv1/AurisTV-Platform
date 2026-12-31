@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
@@ -10,7 +11,8 @@ import 'package:flutter/foundation.dart';
 class DesktopBridge {
   DesktopBridge._();
 
-  static bool get _isDesktop {
+  /// Indica si la app corre dentro de Tauri Desktop.
+  static bool get isDesktop {
     if (!kIsWeb) return false;
     try {
       return _aurisDesktop != null;
@@ -18,6 +20,8 @@ class DesktopBridge {
       return false;
     }
   }
+
+  static bool get _isDesktop => isDesktop;
 
   static JSObject? get _window {
     final ctx = globalContext;
@@ -71,4 +75,68 @@ class DesktopBridge {
     if (!_isDesktop) return;
     // Reservado para futuros atajos next/prev si los eventos sinteticos fallan.
   }
+
+  // ---------- Actualizador automático ----------
+
+  static Future<String?> _invokeString(String method) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return null;
+    try {
+      final fn = desktop[method];
+      if (fn is! JSFunction) return null;
+      final JSAny? result =
+          await (fn.callAsFunction() as JSPromise<JSAny?>).toDart;
+      if (result != null) {
+        try {
+          return (result as JSString).toDart;
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[DesktopBridge] $method error: $e');
+    }
+    return null;
+  }
+
+  static Future<bool> _invokeVoid(String method) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return false;
+    try {
+      final fn = desktop[method];
+      if (fn is! JSFunction) return false;
+      await (fn.callAsFunction() as JSPromise<JSAny?>).toDart;
+      return true;
+    } catch (e) {
+      debugPrint('[DesktopBridge] $method error: $e');
+      return false;
+    }
+  }
+
+  /// Consulta GitHub Releases. Devuelve `null` si no hay versión nueva o si
+  /// la comprobación falla (sin red, sin release, fuera de Tauri).
+  static Future<Map<String, dynamic>?> checkUpdate() async {
+    final raw = await _invokeString('checkUpdate');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Inicia la descarga del `.exe` de la actualización en segundo plano.
+  static Future<bool> downloadUpdate() => _invokeVoid('downloadUpdate');
+
+  /// Avance de la descarga: `{state, received, total, error}`.
+  static Future<Map<String, dynamic>?> getUpdateProgress() async {
+    final raw = await _invokeString('getUpdateProgress');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Reemplaza el `.exe` y reinicia la app. No vuelve si tiene éxito.
+  static Future<bool> applyUpdate() => _invokeVoid('applyUpdate');
 }
