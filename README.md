@@ -74,6 +74,16 @@ Este repositorio está configurado para desplegarse automáticamente en **Cloudf
 - **Build output directory:** `/Web_Desktop/build/web`
 
 ---
+
+## ⚠️ Nota para usuarios de Windows (SmartScreen)
+
+Al descargar e iniciar la aplicación de escritorio en Windows por primera vez, es posible que aparezca una ventana azul de **Windows SmartScreen** indicando que la aplicación es de un *"Editor desconocido"*. Esto ocurre porque se trata de una aplicación comunitaria y abierta de código libre (sin firmar digitalmente con certificados comerciales de pago).
+
+Para iniciar la aplicación con total tranquilidad:
+1. Haz clic en el enlace **"Más información"** que aparece en el cuadro de advertencia.
+2. Haz clic en el botón **"Ejecutar de todas formas"**.
+
+---
 © 2026 AurisTV - Multimedia Personal
 
 
