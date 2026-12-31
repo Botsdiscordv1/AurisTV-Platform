@@ -107,6 +107,7 @@ class ShakaPlayer implements AurisPlayer {
   bool _loaded = false;
   bool _disposed = false;
   int _openSeq = 0;
+  String _currentUrl = '';
 
   @override
   AurisPlayerState get state => _state;
@@ -225,6 +226,18 @@ class ShakaPlayer implements AurisPlayer {
     // proxies del backend (`/api/proxy/video?url=…`) no responden a HEAD y la
     // carga moría con `Shaka Error 4000` (y el `load` sin resolver).
     final String? type = mimeType ?? inferMimeType(url);
+    // El puente JS conserva el `currentTime` del <video> al cargar con hls.js
+    // (para no perder el punto en cambios de pista/calidad). En un stream
+    // nuevo (p. ej. cambio de episodio) eso arrastraba la posición del
+    // episodio anterior: se pone el video en 0 antes de cargar. La reanudación
+    // del episodio nuevo la aplica CleanEmbeddedPlayer con el historial.
+    if (url != _currentUrl) {
+      _currentUrl = url;
+      try {
+        _shaka.pause();
+        _shaka.seek(0);
+      } catch (_) {}
+    }
     try {
       await _shaka
           .load(url, jsonEncode(headers), type)

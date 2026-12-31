@@ -3,7 +3,7 @@ import 'dart:js_interop_unsafe';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
-import 'package:ui_web/ui_web.dart' as ui_web;
+import 'dart:ui_web' as ui_web;
 
 /// Componente que renderiza una barra de título personalizada al estilo Aeri
 /// cuando la app corre en Tauri Desktop (`window.__AURIS_DESKTOP__`).

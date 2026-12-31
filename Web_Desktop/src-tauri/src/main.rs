@@ -59,20 +59,20 @@ fn main() {
             let token = serde_json::to_string(state.token()).unwrap_or_else(|_| "\"\"".to_string());
             let desktop_js = include_str!("../web/auris_desktop.js");
             let script = format!(
-                "window.__AURIS_DESKTOP__ = { 
+                "window.__AURIS_DESKTOP__ = {{ 
   port: {port}, 
   token: {token}, 
   origin: location.origin,
-  minimize() {
+  minimize() {{
     window.__TAURI_INTERNALS__.invoke('plugin:window|minimize');
-  },
-  toggleMaximize() {
+  }},
+  toggleMaximize() {{
     window.__TAURI_INTERNALS__.invoke('plugin:window|internal_toggle_maximize');
-  },
-  close() {
+  }},
+  close() {{
     window.__TAURI_INTERNALS__.invoke('plugin:window|close');
-  }
-};
+  }}
+}};
 {desktop_js}"
             );
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
