@@ -26,7 +26,7 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 - **Sistema de Casting Local y Remoto:** Transmisión fluida entre dispositivos, selector de dispositivos y control remoto virtual D-Pad.
 - **Gestión Avanzada de Perfiles y Avatares:** Creación, edición y selección de perfiles de usuario con avatares personalizados.
 - **Módulo de Deportes y Playlists M3U:** Guía de programación en vivo (`schedule_screen`), eventos deportivos en vivo y gestión de listas M3U personalizadas.
-- **Sección de Openings y Endings (OP/ED):** Explora y reproduce los temas musicales (OP/ED) de tus animes favoritos de manera dedicada.
+- **Sección de Openings, Endings (OP/ED) y Galería:** Explora temas musicales dedicados y galerías de imágenes/artwork de alta resolución de tus animes favoritos.
 - **Actualizador In-App:** Sistema integrado para verificar, descargar e instalar actualizaciones automáticamente con APKs firmados de producción (`upload-keystore.jks`).
 
 ---
@@ -43,6 +43,9 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 
 ### 🎵 Sección de Openings y Endings (OP/ED)
 <img src="docs/screenshots/anime_oped.png" width="90%" alt="Anime OP/ED">
+
+### 🖼️ Galería de Imágenes & Artwork
+<img src="docs/screenshots/anime_gallery.png" width="90%" alt="Anime Gallery">
 
 ### 🖥️ Reproducción con Trailer Activo
 <img src="docs/screenshots/content_trailer.png" width="90%" alt="Content Trailer">
