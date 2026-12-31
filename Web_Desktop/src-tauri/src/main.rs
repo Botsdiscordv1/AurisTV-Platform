@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod keep_awake;
+mod media_keys;
 mod oauth;
 mod proxy;
 mod smtc;
@@ -85,12 +87,24 @@ fn main() {
                 .additional_browser_args(WEBVIEW2_BROWSER_ARGS)
                 .initialization_script(script)
                 .build()?;
+            // Cerrar con la X (o Alt+F4) oculta la app en la bandeja.
+            // Solo se sale de verdad desde "Salir" en la bandeja o al actualizar.
+            let window_for_close = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if !tray::is_quitting() {
+                        api.prevent_close();
+                        let _ = window_for_close.hide();
+                    }
+                }
+            });
             let handle = app.handle();
             #[cfg(target_os = "windows")]
             {
                 if let Ok(hwnd) = window.hwnd() {
                     taskbar::init(&handle, hwnd.0 as isize);
                     smtc::init(&handle, hwnd.0 as isize);
+                    media_keys::init(&handle, hwnd.0 as isize);
                 }
             }
             tray::init(&handle);
@@ -112,6 +126,7 @@ fn main() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
+            keep_awake::release();
             if let Some(state) = handle.try_state::<Arc<ProxyState>>() {
                 state.abort_server();
             }

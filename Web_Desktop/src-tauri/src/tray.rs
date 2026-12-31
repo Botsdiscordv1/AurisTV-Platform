@@ -1,5 +1,6 @@
 //! Bandeja del sistema (system tray) de Windows. Ver plan Fase 4.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use tauri::{
@@ -9,6 +10,7 @@ use tauri::{
 };
 
 static PLAY_ITEM: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 const MAIN_WINDOW: &str = "main";
 
@@ -49,7 +51,7 @@ pub fn init(app: &AppHandle) {
             } else if id == PLAY_ITEM_ID {
                 let _ = app.emit_to(MAIN_WINDOW, "taskbar-media-action", "toggle_play");
             } else if id == QUIT_ITEM_ID {
-                app.exit(0);
+                quit(app);
             }
         })
         .on_tray_icon_event(|tray, event| {
@@ -66,6 +68,17 @@ pub fn init(app: &AppHandle) {
             }
         })
         .build(app);
+}
+
+/// Indica si la app está cerrando de verdad (no solo ocultándose a la bandeja).
+pub fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// Marca el cierre real y termina la app (desde la bandeja o al actualizar).
+pub fn quit(app: &AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
+    app.exit(0);
 }
 
 pub fn update_play_label(_app: &AppHandle, is_playing: bool) {

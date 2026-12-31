@@ -43,6 +43,7 @@ pub fn update_playback_state(
     duration: Option<f64>,
 ) {
     state.set_playback_state(is_playing, title.clone());
+    crate::keep_awake::set_playing(is_playing);
     state.set_subtitle(subtitle.clone());
     state.set_cover_url(cover_url.clone());
     let display_title = if title.trim().is_empty() {

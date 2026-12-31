@@ -336,7 +336,7 @@ pub fn apply_update(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("No se pudo iniciar la instalación: {e}"))?;
 
     // Cierra la app para que el script pueda reemplazar el ejecutable.
-    app.exit(0);
+    crate::tray::quit(&app);
     Ok(())
 }
 
