@@ -11,6 +11,7 @@ import 'package:auris_core/auris_core.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'shared/widgets/min_width_wrapper.dart';
+import 'shared/widgets/desktop_title_bar.dart';
 import 'core/utils/url_utils.dart';
 import 'core/player/shaka_player.dart';
 import 'core/desktop/desktop_bridge.dart';
@@ -132,12 +133,19 @@ class AurisApp extends StatelessWidget {
           child: RemoteCommandListener(
             child: MinWidthWrapper(
               minWidth: 360, 
-              child: Stack(
-                fit: StackFit.expand, // Senior Fix: Garantiza que el contenido principal llene la pantalla
+              child: Column(
                 children: [
-                  child,
-                  // Senior: Floating MiniPlayer (Global y Persistente)
-                  const GlobalMiniPlayerOverlay(),
+                  const DesktopTitleBar(),
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand, // Senior Fix: Garantiza que el contenido principal llene la pantalla
+                      children: [
+                        child,
+                        // Senior: Floating MiniPlayer (Global y Persistente)
+                        const GlobalMiniPlayerOverlay(),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),

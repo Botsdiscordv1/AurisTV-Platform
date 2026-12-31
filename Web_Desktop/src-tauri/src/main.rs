@@ -59,12 +59,27 @@ fn main() {
             let token = serde_json::to_string(state.token()).unwrap_or_else(|_| "\"\"".to_string());
             let desktop_js = include_str!("../web/auris_desktop.js");
             let script = format!(
-                "window.__AURIS_DESKTOP__ = {{ port: {port}, token: {token}, origin: location.origin }};\n{desktop_js}"
+                "window.__AURIS_DESKTOP__ = { 
+  port: {port}, 
+  token: {token}, 
+  origin: location.origin,
+  minimize() {
+    window.__TAURI_INTERNALS__.invoke('plugin:window|minimize');
+  },
+  toggleMaximize() {
+    window.__TAURI_INTERNALS__.invoke('plugin:window|internal_toggle_maximize');
+  },
+  close() {
+    window.__TAURI_INTERNALS__.invoke('plugin:window|close');
+  }
+};
+{desktop_js}"
             );
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("AurisTV")
                 .inner_size(1280.0, 720.0)
                 .min_inner_size(960.0, 540.0)
+                .decorations(false)
                 .use_https_scheme(true)
                 .additional_browser_args(WEBVIEW2_BROWSER_ARGS)
                 .initialization_script(script)

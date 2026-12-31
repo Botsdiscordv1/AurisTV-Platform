@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AurisTV · Brand Palette</title>
+<style>
+  :root{
+    --bg:#0B0B0D; --surface:#1A1D24; --surface-alt:#1A1D23;
+    --ink:#050505; --muted:#9E9E9E; --amber:#F4A724;
+    --brand:#EF7A1E;
+    --b50:#FDF7F2; --b100:#FAEEE5; --b200:#F6DBC5; --b300:#F1B98E; --b400:#EF934E;
+    --b500:#E56C10; --b600:#BF5A0D; --b700:#9D4A0B; --b800:#813D09; --b900:#5F2D07; --b950:#301703;
+    --red:#DC2626;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:#fff;font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",sans-serif;padding:40px 48px 80px}
+  header{display:flex;align-items:center;gap:20px;margin-bottom:8px}
+  .logo{width:56px;height:56px;border-radius:14px;background:var(--brand);display:grid;place-items:center;
+        color:#000;font-weight:900;font-size:26px;letter-spacing:-1px;box-shadow:0 8px 30px rgba(239,122,30,.35)}
+  h1{font-size:26px;letter-spacing:-.5px}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .pill{display:inline-block;background:var(--b900);color:var(--b300);border:1px solid var(--b700);
+        border-radius:99px;padding:3px 12px;font-size:12px;font-weight:600;margin-left:10px;vertical-align:middle}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:2px;color:var(--muted);margin:44px 0 14px}
+  h2 span{color:var(--brand);letter-spacing:0;text-transform:none;font-weight:500;margin-left:10px}
+
+  /* ── escala ── */
+  .scale{display:grid;grid-template-columns:repeat(11,1fr);gap:6px}
+  .sw{border-radius:10px;height:96px;padding:9px 10px;display:flex;flex-direction:column;justify-content:space-between;
+      font-size:11px;font-weight:700;border:1px solid rgba(255,255,255,.07)}
+  .sw small{font-weight:500;opacity:.75;font-size:10px}
+  .dark-txt{color:#000} .light-txt{color:#fff}
+
+  /* ── tokens ── */
+  .tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+  .tok{background:var(--surface);border:1px solid #262a33;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center}
+  .chip{width:42px;height:42px;border-radius:9px;flex:none;border:1px solid rgba(255,255,255,.12)}
+  .tok b{display:block;font-size:13px}
+  .tok code{color:var(--muted);font-size:11px;font-family:ui-monospace,Consolas,monospace}
+
+  /* ── contraste ── */
+  table{border-collapse:collapse;width:100%;max-width:980px;font-size:13px}
+  th,td{padding:9px 14px;text-align:left;border-bottom:1px solid #22262f}
+  th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:1.4px}
+  td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#cfd3da}
+  .ratio{font-weight:800;font-variant-numeric:tabular-nums}
+  .ok{color:#4ADE80} .aa{color:#FACC15} .fail{color:#F87171}
+  .tag{font-size:10px;font-weight:800;padding:2px 8px;border-radius:99px;letter-spacing:.5px}
+  .t-aaa{background:#14361f;color:#4ADE80} .t-aa{background:#3a3110;color:#FACC15}
+  .t-fail{background:#3a3110;color:#FACC15} .t-ui{background:#123048;color:#7DD3FC}
+
+  /* ── mock app ── */
+  .mock{display:flex;gap:22px;flex-wrap:wrap}
+  .card{background:var(--surface);border:1px solid #262a33;border-radius:16px;padding:22px;width:330px}
+  .btn{display:block;width:100%;text-align:center;background:var(--brand);color:#000;font-weight:800;
+       padding:13px;border-radius:11px;margin-top:16px;font-size:15px;border:none;cursor:pointer}
+  .btn2{background:transparent;color:var(--brand);border:1.5px solid var(--b600);margin-top:10px;font-weight:700}
+  .field{background:#0E1014;border:1px solid var(--b600);border-radius:10px;padding:11px 13px;margin-top:14px;color:#fff}
+  .field:focus{outline:2px solid var(--b400);outline-offset:2px}
+  .muted{color:var(--muted);font-size:12px;margin-top:12px}
+  .chipbar{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .chipx{font-size:12px;font-weight:700;padding:5px 12px;border-radius:99px}
+  .on{background:var(--brand);color:#000} .off{background:var(--surface-alt);color:var(--muted);border:1px solid #2a2e37}
+  .warn{background:#2a1410;border:1px solid var(--b700);border-radius:12px;padding:14px 18px;max-width:980px;margin-top:16px;font-size:13px;color:#F1B98E}
+  .warn b{color:#F87171}
+  footer{margin-top:60px;color:#565b66;font-size:12px;border-top:1px solid #1d212a;padding-top:18px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">A</div>
+  <div>
+    <h1>AurisTV · Brand Palette <span class="pill">#EF7A1E</span></h1>
+    <div class="sub">rgb(239,122,30) · HSL 26° 87% 53% — extraído de <code>auris-logo-web-flat_v3.svg</code> &amp; <code>auris-tv-icon.svg</code> · dark-first sobre <code>#0B0B0D</code></div>
+  </div>
+</header>
+
+<h2>Escala 50–950 <span>mismo tono 26°, luz variable</span></h2>
+<div class="scale">
+  <div class="sw dark-txt" style="background:var(--b50)">50<small>#FDF7F2</small></div>
+  <div class="sw dark-txt" style="background:var(--b100)">100<small>#FAEEE5</small></div>
+  <div class="sw dark-txt" style="background:var(--b200)">200<small>#F6DBC5</small></div>
+  <div class="sw dark-txt" style="background:var(--b300)">300<small>#F1B98E</small></div>
+  <div class="sw dark-txt" style="background:var(--b400)">400<small>#EF934E</small></div>
+  <div class="sw light-txt" style="background:var(--b500)">500<small>#E56C10</small></div>
+  <div class="sw light-txt" style="background:var(--b600)">600<small>#BF5A0D</small></div>
+  <div class="sw light-txt" style="background:var(--b700)">700<small>#9D4A0B</small></div>
+  <div class="sw light-txt" style="background:var(--b800)">800<small>#813D09</small></div>
+  <div class="sw light-txt" style="background:var(--b900)">900<small>#5F2D07</small></div>
+  <div class="sw light-txt" style="background:var(--b950)">950<small>#301703</small></div>
+</div>
+
+<h2>Tokens semánticos <span>los que ya usa tu app</span></h2>
+<div class="tokens">
+  <div class="tok"><div class="chip" style="background:#EF7A1E"></div><div><b>brand / primary</b><code>#EF7A1E</code></div></div>
+  <div class="tok"><div class="chip" style="background:#000;border-color:#000"></div><div><b>onPrimary</b><code>#000000 · 7.47:1 AAA</code><br><span style="color:#4ADE80;font-size:10px">era #FFFFFF (2.81:1) → corregido a negro</span></div></div>
+  <div class="tok"><div class="chip" style="background:#0B0B0D"></div><div><b>background</b><code>#0B0B0D</code></div></div>
+  <div class="tok"><div class="chip" style="background:#1A1D24"></div><div><b>surface / card</b><code>#1A1D24</code></div></div>
+  <div class="tok"><div class="chip" style="background:#9E9E9E"></div><div><b>mutedText</b><code>#9E9E9E · 7.34:1</code></div></div>
+  <div class="tok"><div class="chip" style="background:#F4A724"></div><div><b>amber</b><code>#F4A724 · solo texto negro</code></div></div>
+  <div class="tok"><div class="chip" style="background:#BF5A0D"></div><div><b>border</b><code>brand600 · 3:1 en ambos</code></div></div>
+  <div class="tok"><div class="chip" style="background:#EF934E"></div><div><b>focusRing</b><code>brand400 · 8.38:1</code></div></div>
+  <div class="tok"><div class="chip" style="background:#301703"></div><div><b>muted</b><code>brand950</code></div></div>
+  <div class="tok"><div class="chip" style="background:#5F2D07"></div><div><b>secondary</b><code>brand900 · blanco 11.26:1</code></div></div>
+  <div class="tok"><div class="chip" style="background:#DC2626"></div><div><b>destructive</b><code>#DC2626</code></div></div>
+  <div class="tok"><div class="chip" style="background:#fff"></div><div><b>foreground</b><code>#FFFFFF · 19.66:1</code></div></div>
+</div>
+
+<h2>Contraste WCAG 2.1 <span>medido sobre los colores reales de tu app</span></h2>
+<table>
+  <tr><th>Par</th><th>Ratio</th><th>WCAG</th><th>Uso</th></tr>
+  <tr><td><code>brand #EF7A1E</code> sobre <code>bg #0B0B0D</code></td><td class="ratio">6.9975:1</td><td><span class="tag t-aa">AA</span></td><td>texto/icono naranja — a un pelo de AAA</td></tr>
+  <tr><td><code>negro</code> sobre <code>brand</code> — botón</td><td class="ratio">7.47:1</td><td><span class="tag t-aaa">AAA</span></td><td>igual que tu logo: naranja siempre con texto negro <b style="color:#4ADE80">✓ ya es onPrimary</b></td></tr>
+  <tr><td><code>blanco</code> sobre <code>bg</code></td><td class="ratio">19.66:1</td><td><span class="tag t-aaa">AAA</span></td><td>texto principal</td></tr>
+  <tr><td><code>muted #9E9E9E</code> sobre <code>bg</code></td><td class="ratio">7.34:1</td><td><span class="tag t-aaa">AAA</span></td><td>texto secundario actual</td></tr>
+  <tr><td><code>muted #9E9E9E</code> sobre <code>card</code></td><td class="ratio">6.30:1</td><td><span class="tag t-aa">AA</span></td><td>secundario sobre superficie</td></tr>
+  <tr><td><code>brand300 #F1B98E</code> sobre <code>card</code></td><td class="ratio">9.69:1</td><td><span class="tag t-aaa">AAA</span></td><td>texto naranja secundario</td></tr>
+  <tr><td><code>brand500 #E56C10</code> sobre <code>card</code></td><td class="ratio">5.21:1</td><td><span class="tag t-aa">AA</span></td><td>acento sobre card</td></tr>
+  <tr><td><code>brand600</code> borde sobre <code>bg</code> / <code>card</code></td><td class="ratio">4.39 / 3.76:1</td><td><span class="tag t-ui">UI 3:1</span></td><td>borde de inputs y separadores</td></tr>
+  <tr><td><code>negro</code> sobre <code>amber #F4A724</code></td><td class="ratio">10.40:1</td><td><span class="tag t-aaa">AAA</span></td><td>botón ámbar correcto</td></tr>
+  <tr><td><code>blanco</code> sobre <code>brand700</code></td><td class="ratio">6.14:1</td><td><span class="tag t-aa">AA</span></td><td>alternativa de botón</td></tr>
+  <tr><td><code>blanco</code> sobre <code>amber #F4A724</code></td><td class="ratio">2.02:1</td><td><span class="tag t-aa">trampa</span></td><td>ámbar solo con texto negro (10.40:1)</td></tr>
+  <tr><td><code>brand</code> sobre <code>blanco</code></td><td class="ratio">2.81:1</td><td><span class="tag t-aa">trampa</span></td><td>naranja no es texto en fondo claro</td></tr>
+  <tr><td><code>brand700</code> sobre <code>card</code></td><td class="ratio">2.75:1</td><td><span class="tag t-aa">trampa</span></td><td>borde mínimo sobre card es brand600</td></tr>
+</table>
+
+<div class="warn"><b>Regla AurisTV:</b> el naranja siempre lleva texto <b>negro</b> (7.47:1 AAA, igual que el logo). Blanco sobre naranja nunca llega a 4.5:1. Borde mínimo sobre cualquier superficie: <b>brand600</b>.</div>
+
+<h2>Vista previa en contexto <span>superficie real de la app</span></h2>
+<div class="mock">
+  <div class="card">
+    <div style="font-size:17px;font-weight:800">Continuar viendo</div>
+    <div class="muted" style="margin-top:4px">Episodio 7 · 24 min restantes</div>
+    <div style="height:6px;background:#0E1014;border-radius:99px;margin-top:14px;overflow:hidden">
+      <div style="width:62%;height:100%;background:var(--brand)"></div>
+    </div>
+    <div class="chipbar">
+      <span class="chipx on">Acción</span>
+      <span class="chipx off">Drama</span>
+      <span class="chipx off">Sci-Fi</span>
+    </div>
+    <button class="btn">▶ Reproducir</button>
+    <button class="btn btn2">＋ Mi lista</button>
+    <div class="field">Buscar anime…</div>
+    <div class="muted">focus ring: brand400 · borde: brand600</div>
+  </div>
+
+  <div class="card" style="width:430px">
+    <div style="font-size:17px;font-weight:800;margin-bottom:12px">Escala sobre card</div>
+    <div class="scale" style="grid-template-columns:repeat(6,1fr)">
+      <div class="sw dark-txt" style="background:var(--b200);height:64px">200</div>
+      <div class="sw dark-txt" style="background:var(--b300);height:64px">300</div>
+      <div class="sw dark-txt" style="background:var(--b400);height:64px">400</div>
+      <div class="sw light-txt" style="background:var(--b500);height:64px">500</div>
+      <div class="sw light-txt" style="background:var(--b600);height:64px">600</div>
+      <div class="sw light-txt" style="background:var(--b700);height:64px">700</div>
+    </div>
+    <div style="margin-top:16px;font-size:13px;line-height:2">
+      <div>400 = <b style="color:#EF934E">focus ring / acento</b> — 8.38:1 sobre fondo</div>
+      <div>500 = <b style="color:#E56C10">texto naranja sobre card</b> — 5.21:1 AA</div>
+      <div>600 = <b style="color:#BF5A0D">borde principal</b> — 3:1 en ambos fondos</div>
+      <div>700 = botón oscuro con <b style="color:#fff">texto blanco</b> — 6.14:1 AA</div>
+      <div>300 = <b style="color:#F1B98E">texto naranja secundario</b> — 9.69:1 AAA</div>
+    </div>
+    <div style="margin-top:18px;padding:14px;background:#0E1014;border-left:3px solid var(--b600);border-radius:8px;font-size:12.5px;color:#cfd3da">
+      <code style="color:#EF7A1E">AurisPalette.brand</code> reemplaza 417 literales <code>Color(0xFFEF7A1E)</code> en 107 archivos.
+      Fuente única: <code style="color:#cfd3da">auris_core/lib/core/config/brand_colors.dart</code>
+    </div>
+  </div>
+</div>
+
+<footer>
+  Generado desde la paleta oficial · 18 tests de contraste WCAG en CI (<code>brand_palette_contrast_test.dart</code>) ·
+  Dart: <code>AurisPalette.contrastRatio(a, b)</code> / <code>passesAA()</code> / <code>colorScheme()</code>
+</footer>
+
+</body>
+</html>
