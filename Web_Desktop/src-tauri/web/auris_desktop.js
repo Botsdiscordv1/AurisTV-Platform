@@ -15,6 +15,10 @@
 (function () {
   'use strict';
 
+  // Bloquea el menú contextual nativo de WebView2: la app dibuja el suyo.
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+
   var D = window.__AURIS_DESKTOP__;
   if (!D || !D.port || !D.token) return;
   if (window.__AURIS_DESKTOP_READY__) return;
