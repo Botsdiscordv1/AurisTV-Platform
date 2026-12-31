@@ -13,7 +13,7 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](https://github.com/Botsdiscordv1/AurisTV-Platform/blob/main/LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20TV%20%7C%20Windows%20%7C%20Web-orange?style=flat-square)]()
 
-[Descargar Releases](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest) • [Características](#-características-principales) • [Capturas de Pantalla](#-capturas-de-pantalla) • [Tecnologías](#️-tecnologías-utilizadas)
+[Descargar Releases](https://github.com/Botsdiscordv1/AurisTV-Platform/releases/latest) • [Características](#-características-principales) • [Capturas de Pantalla](#-capturas-de-pantalla-web--desktop) • [Tecnologías](#️-tecnologías-utilizadas)
 
 </div>
 
@@ -30,19 +30,27 @@ Construida con Flutter y Tauri (Rust), optimizada para Móvil, Android TV / Goog
 
 ---
 
-## 📸 Capturas de Pantalla
+## 📸 Capturas de Pantalla (Web & Desktop)
 
 <div align="center">
 
-### 📱 Aplicación Móvil & Web/Desktop
-| Pantalla Principal (Home) | Reproductor & Ambient Lighting |
-| :----------------------------------------------------------: | :---------------------------------------------------------: |
-| *[Añadir captura de Home]* | *[Añadir captura de Player]* |
+### 🖥️ Pantalla Principal (Home Anime)
+<img src="docs/screenshots/home_anime.png" width="90%" alt="Home Anime">
 
-### 📺 Android TV & Google TV
-| Interfaz Adaptativa (TV) | Guía de Programación & Deportes |
-| :----------------------------------------------------------: | :---------------------------------------------------------: |
-| *[Añadir captura de TV Home]* | *[Añadir captura de Schedule]* |
+### 🖥️ Pantalla de Detalles de Contenido
+<img src="docs/screenshots/content_screen.png" width="90%" alt="Content Screen">
+
+### 🖥️ Reproducción con Trailer Activo
+<img src="docs/screenshots/content_trailer.png" width="90%" alt="Content Trailer">
+
+### 🖥️ Reproductor Multimedia (Player)
+<img src="docs/screenshots/player.png" width="90%" alt="Player">
+
+### 🖥️ Detalles de Película
+<img src="docs/screenshots/movie_content.png" width="90%" alt="Movie Content">
+
+### 🖥️ Reproductor de Película
+<img src="docs/screenshots/movie_player.png" width="90%" alt="Movie Player">
 
 </div>
 
@@ -71,4 +79,4 @@ Dirígete a la sección de [Releases](https://github.com/Botsdiscordv1/AurisTV-P
 
 ## 📄 Licencia
 
-Este proyecto está bajo la licencia **GPL-3.0**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
+This project is under the **GPL-3.0** license. See the [LICENSE](LICENSE) file for details.
