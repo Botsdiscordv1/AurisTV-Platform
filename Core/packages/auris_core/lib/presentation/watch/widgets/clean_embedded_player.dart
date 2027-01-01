@@ -48,6 +48,7 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
     this.episodeTitle,
     this.startPosition,
     this.onExpandPressed,
+    this.onPipPressed,
     this.onEpisodeEnd,
     this.onNextEpisode,
     this.onPreviousEpisode,
@@ -115,6 +116,9 @@ class CleanEmbeddedPlayer extends ConsumerStatefulWidget {
   final String? episodeTitle;
   final int? startPosition;
   final VoidCallback? onExpandPressed;
+
+  /// Abre el mini reproductor / PiP. Null = sin botón (plataformas sin PiP).
+  final VoidCallback? onPipPressed;
   final VoidCallback? onEpisodeEnd;
   final VoidCallback? onNextEpisode;
   final VoidCallback? onPreviousEpisode;
@@ -1988,6 +1992,26 @@ class _CleanEmbeddedPlayerState extends ConsumerState<CleanEmbeddedPlayer> {
                                             ),
                                             onPressed: widget.onTheaterModeToggle,
                                             tooltip: widget.isTheaterMode ? 'Restaurar tamaño (T)' : 'Modo cine (T)',
+                                          ),
+                                          const SizedBox(width: 2),
+                                        ],
+
+                                        // 4b. Mini reproductor / PiP (solo escritorio Tauri)
+                                        if (!isTabletOrMobile && widget.onPipPressed != null) ...[
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 44, minHeight: 32),
+                                            style: IconButton.styleFrom(
+                                              hoverColor: Colors.white.withValues(alpha: 0.08),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                            ),
+                                            icon: AurisIcon(
+                                              AurisIcons.toPip,
+                                              color: Colors.white,
+                                              size: 23,
+                                            ),
+                                            onPressed: widget.onPipPressed,
+                                            tooltip: 'Mini reproductor PiP',
                                           ),
                                           const SizedBox(width: 2),
                                         ],

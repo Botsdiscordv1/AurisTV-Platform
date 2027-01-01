@@ -106,6 +106,18 @@
       );
     })();
   </script>
+  <!-- PiP de escritorio sin recarga (Document Picture-in-Picture): mueve el
+       mismo <video> a la ventana flotante. -->
+  <script>
+    (function () {
+      var script = document.createElement('script');
+      script.src = 'auris_pip.js?v=' + Date.now().toString(36);
+      document.currentScript.parentNode.insertBefore(
+        script,
+        document.currentScript.nextSibling
+      );
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

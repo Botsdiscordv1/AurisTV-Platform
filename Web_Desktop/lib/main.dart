@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_web_plugins/url_strategy.dart'; 
 import 'package:flutter/foundation.dart'; // Para kIsWeb
@@ -167,16 +169,55 @@ class GlobalMiniPlayerOverlay extends ConsumerStatefulWidget {
 }
 
 class _GlobalMiniPlayerOverlayState extends ConsumerState<GlobalMiniPlayerOverlay> {
+  Timer? _pipPollTimer;
+
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKey);
+    DesktopBridge.nativePipActive.addListener(_onNativePipChanged);
   }
 
   @override
   void dispose() {
+    _pipPollTimer?.cancel();
+    DesktopBridge.nativePipActive.removeListener(_onNativePipChanged);
     HardwareKeyboard.instance.removeHandler(_handleKey);
     super.dispose();
+  }
+
+  void _onNativePipChanged() {
+    if (DesktopBridge.nativePipActive.value) {
+      _startPipWatch();
+    } else {
+      _pipPollTimer?.cancel();
+      _pipPollTimer = null;
+    }
+  }
+
+  /// Vigila el cierre de la ventana PiP: al cerrarse (botón "expandir", X del
+  /// sistema o cierre de la principal) se restaura el reproductor. El <video>
+  /// nunca dejó de reproducir (Document PiP mueve el mismo elemento), así que
+  /// no hay que reanudar ni buscar la posición: solo hace falta saber si el
+  /// cierre fue un "expandir" (volver al reproductor completo).
+  void _startPipWatch() {
+    _pipPollTimer?.cancel();
+    _pipPollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+      if (!DesktopBridge.nativePipActive.value) {
+        _pipPollTimer?.cancel();
+        return;
+      }
+      final bool active = await DesktopBridge.isNativePipActive();
+      if (active || !mounted) return;
+      _pipPollTimer?.cancel();
+      _pipPollTimer = null;
+      final result = await DesktopBridge.getNativePipResult();
+      final bool expanded = result?['expanded'] == true;
+      if (!mounted) return;
+      DesktopBridge.nativePipActive.value = false;
+      ref.read(isGlobalMiniplayerActiveProvider.notifier).state = false;
+      if (expanded) _expandFullPlayer();
+    });
   }
 
   bool _handleKey(KeyEvent event) {
@@ -187,14 +228,14 @@ class _GlobalMiniPlayerOverlayState extends ConsumerState<GlobalMiniPlayerOverla
 
       final state = ref.read(activePlayerProvider);
       if (state.uiState == PlayerUIState.mini) {
-        _expandMiniPlayer();
+        _expandFullPlayer();
         return true;
       }
     }
     return false;
   }
 
-  void _expandMiniPlayer() {
+  void _expandFullPlayer() {
     final state = ref.read(activePlayerProvider);
     if (state.currentItem != null) {
       final player = PlayerRequest(
@@ -223,7 +264,7 @@ class _GlobalMiniPlayerOverlayState extends ConsumerState<GlobalMiniPlayerOverla
   @override
   Widget build(BuildContext context) {
     return MiniPlayerBar(
-      onExpand: _expandMiniPlayer,
+      onExpand: _expandFullPlayer,
     );
   }
 }

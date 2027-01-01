@@ -11,6 +11,9 @@ import 'package:flutter/foundation.dart';
 class DesktopBridge {
   DesktopBridge._();
 
+  /// `true` mientras la ventana PiP nativa del escritorio está activa.
+  static final ValueNotifier<bool> nativePipActive = ValueNotifier<bool>(false);
+
   /// Indica si la app corre dentro de Tauri Desktop.
   static bool get isDesktop {
     if (!kIsWeb) return false;
@@ -139,4 +142,95 @@ class DesktopBridge {
 
   /// Reemplaza el `.exe` y reinicia la app. No vuelve si tiene éxito.
   static Future<bool> applyUpdate() => _invokeVoid('applyUpdate');
+
+  // ---------- PiP nativo del escritorio ----------
+
+  static Future<bool> _invokeBool(String method) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return false;
+    try {
+      final fn = desktop[method];
+      if (fn is! JSFunction) return false;
+      final JSAny? result =
+          await (fn.callAsFunction() as JSPromise<JSAny?>).toDart;
+      if (result != null) {
+        try {
+          return (result as JSBoolean).toDart;
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[DesktopBridge] $method error: $e');
+    }
+    return false;
+  }
+
+  /// Abre la ventana PiP nativa de Tauri con el payload JSON del stream.
+  static Future<bool> enterNativePip(String payloadJson) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return false;
+    try {
+      final JSAny? result = desktop.callMethod(
+        'enterNativePip'.toJS,
+        payloadJson.toJS,
+      );
+      final JSAny? value = await (result as JSPromise<JSAny?>).toDart;
+      if (value != null) {
+        try {
+          return (value as JSBoolean).toDart;
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[DesktopBridge] enterNativePip error: $e');
+    }
+    return false;
+  }
+
+  /// Cierra la ventana PiP: `'expand'` vuelve al reproductor completo y
+  /// `'close'` simplemente la descarta (el motor sigue donde estaba).
+  static Future<void> exitNativePip(String mode) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return;
+    try {
+      final JSAny? result = desktop.callMethod(
+        'exitNativePip'.toJS,
+        mode.toJS,
+      );
+      await (result as JSPromise<JSAny?>).toDart;
+    } catch (e) {
+      debugPrint('[DesktopBridge] exitNativePip error: $e');
+    }
+  }
+
+  /// `true` mientras la ventana PiP nativa está abierta.
+  static Future<bool> isNativePipActive() => _invokeBool('isNativePipActive');
+
+  /// Último progreso del PiP: `{open, position, duration, playing}`.
+  static Future<Map<String, dynamic>?> getNativePipResult() async {
+    final raw = await _invokeString('getNativePipResult');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Invoca un comando de Tauri genérico.
+  static Future<void> invokeTauri(String cmd) async {
+    final desktop = _aurisDesktop;
+    if (desktop == null) return;
+    try {
+      final ctx = globalContext;
+      final ti = ctx['__TAURI_INTERNALS__'] as JSObject?;
+      if (ti != null) {
+        final invokeFn = ti['invoke'] as JSFunction?;
+        if (invokeFn != null) {
+          invokeFn.callAsFunction(null, cmd.toJS);
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('[DesktopBridge] invokeTauri $cmd error: $e');
+    }
+  }
 }

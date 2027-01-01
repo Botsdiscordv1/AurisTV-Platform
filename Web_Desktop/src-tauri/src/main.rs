@@ -17,7 +17,7 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 use state::ProxyState;
 
-const MAIN_WINDOW: &str = "main";
+pub(crate) const MAIN_WINDOW: &str = "main";
 
 /// Argumentos de WebView2 para esta ventana.
 ///
@@ -35,7 +35,7 @@ const MAIN_WINDOW: &str = "main";
 /// argumentos por defecto de wry, así que hay que incluirlos de nuevo
 /// (`msWebOOUI`, `msPdfOOUI`, `msSmartScreenProtection`) junto con el
 /// `--autoplay-policy` que Tauri añade por defecto.
-const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
+pub(crate) const WEBVIEW2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
                                      --autoplay-policy=no-user-gesture-required";
 
 fn main() {
@@ -83,6 +83,8 @@ fn main() {
                 .inner_size(1280.0, 720.0)
                 .min_inner_size(960.0, 540.0)
                 .decorations(false)
+                // Oculta en bandeja/PiP: Dart sigue sondeando el estado del PiP.
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .use_https_scheme(true)
                 .additional_browser_args(WEBVIEW2_BROWSER_ARGS)
                 .initialization_script(script)

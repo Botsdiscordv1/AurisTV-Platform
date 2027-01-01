@@ -27,6 +27,9 @@
   var desiredMuted = false;
   var hostId = '';
   var attachTimer = null;
+  // `true` mientras el <video> vive en la ventana PiP (Document PiP): el
+  // elemento está en OTRO documento y no debe reengancharse al host de Flutter.
+  var pipMode = false;
   // Respaldo HLS: hls.js cuando Shaka no puede con el contenido.
   var hls = null;
   var hlsMode = false;
@@ -151,6 +154,9 @@
 
   /** Mueve el <video> al host actual de Flutter (si ya existe). */
   function attachVideoToHost() {
+    // En PiP el <video> está en la ventana flotante: moverlo a medias rompería
+    // la reproducción que continúa allí sin recarga.
+    if (pipMode) return false;
     var host = findHost(hostId);
     if (!host) return false;
     var v = ensureVideo();
@@ -166,6 +172,7 @@
    * el <video> se quedaba suelto y el reproductor en negro.
    */
   function watchAttach() {
+    if (pipMode) return;
     if (attachTimer) return;
     var tries = 0;
     attachTimer = setInterval(function () {
@@ -452,6 +459,28 @@
       // primer HLS). El motor se crea al cargar, con el tipo ya conocido.
       if (!attached) watchAttach();
       return attached;
+    },
+
+    /** Referencia viva al <video> (la usa AurisPip para el PiP sin recarga). */
+    getVideo: function () {
+      return video;
+    },
+
+    /**
+     * Marca que el <video> vive en la ventana PiP: mientras esté activo,
+     * `attach()`/`watchAttach()` no lo arrastran de vuelta al host.
+     */
+    setPipMode: function (on) {
+      pipMode = !!on;
+    },
+
+    /**
+     * Reengancha el <video> al host de Flutter sin recargar nada. Devuelve
+     * `true` si el host existía y el elemento ya está allí. Lo usa AurisPip
+     * al cerrar el PiP (el binder de Flutter también lo llama al montar).
+     */
+    reattach: function () {
+      return attachVideoToHost();
     },
 
     /** Carga un stream (HLS/DASH/progresivo). `headersJson` es un objeto JSON. */

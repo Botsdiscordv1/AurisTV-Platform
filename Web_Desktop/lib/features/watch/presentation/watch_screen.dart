@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -175,10 +175,21 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         setState(() => _isFullscreen = isActive);
       }
     });
+
+    DesktopBridge.nativePipActive.addListener(_handleNativePipChanged);
+  }
+
+  /// Al cambiar `nativePipActive` solo hace falta repintar: el `<video>` nunca
+  /// dejó de reproducir (Document PiP mueve el mismo elemento) y al cerrar
+  /// vuelve solo al host de Flutter con `AurisShaka.attach()`.
+  void _handleNativePipChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
   void dispose() {
+    DesktopBridge.nativePipActive.removeListener(_handleNativePipChanged);
     _resolveTimeout?.cancel();
     _fullscreenSub?.cancel();
     if (_isFullscreen) {
@@ -359,6 +370,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       bannerUrl: widget.bannerUrl,
       episodeTitle: widget.episodeTitle,
       onExpandPressed: _toggleFullscreen,
+      onPipPressed: DesktopBridge.isDesktop ? _enterNativePip : null,
       onNextEpisode: effectiveOnNext,
       onPreviousEpisode: effectiveOnPrevious,
       hasPrevious: hasPrevious,
@@ -423,9 +435,93 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       isFullscreen: _isFullscreen,
       // Sin URL reproducible (extract vacío) se sustituye el player por la
       // UI de reintento: el player se quedaría en el spinner para siempre.
-      playerWidget: _resolveFailed ? _buildResolveError() : cleanPlayerWidget,
+      playerWidget: DesktopBridge.nativePipActive.value && DesktopBridge.isDesktop
+          ? _buildPrimeVideoPipPlaceholder()
+          : (_resolveFailed ? _buildResolveError() : cleanPlayerWidget),
         ),
       ],
+    );
+  }
+
+  /// Placeholder estilo Prime Video cuando el PiP nativo está activo en escritorio.
+  Widget _buildPrimeVideoPipPlaceholder() {
+    final banner = widget.bannerUrl;
+    return Container(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (banner != null && banner.isNotEmpty)
+            Image.network(
+              banner,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          // Capa oscura translúcida
+          Container(
+            color: Colors.black.withValues(alpha: 0.75),
+          ),
+          // Contenido central
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.picture_in_picture_alt_rounded,
+                    size: 52,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'Reproducción de imagen en imagen',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (widget.title != null || widget.episodeTitle != null)
+                  Text(
+                    widget.episodeTitle ?? widget.title ?? '',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 15,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                const SizedBox(height: 32),
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    await DesktopBridge.exitNativePip('expand');
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  icon: const Icon(Icons.fullscreen, size: 22),
+                  label: const Text(
+                    'Volver al reproductor',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -493,7 +589,45 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     });
   }
 
+  /// PiP nativo del escritorio (solo exe): el navegador abre una ventana
+  /// flotante always-on-top (Document Picture-in-Picture) y `auris_pip.js`
+  /// mueve el MISMO `<video>` a ella: sin recargar el stream, sin cortar el
+  /// audio y sin rebuscar la posición. El motor no se pausa (la ventana
+  /// principal solo muestra el placeholder mientras el PiP está abierto).
+  Future<void> _enterNativePip() async {
+    if (!DesktopBridge.isDesktop) return;
+    final state = ref.read(activePlayerProvider);
+    final String streamUrl =
+        _lastOpenedUrl.isNotEmpty ? _lastOpenedUrl : (state.url ?? '');
+    // Sin stream abierto no hay nada que enseñar en el mini reproductor.
+    if (streamUrl.isEmpty || state.engine == null) return;
+    final String payload = jsonEncode(<String, dynamic>{
+      'title': widget.title ?? widget.metadataTitle ?? 'AurisTV',
+      'subtitle': widget.episodeTitle ??
+          (widget.episode != null ? 'Episodio ${widget.episode}' : ''),
+    });
+    final bool ok = await DesktopBridge.enterNativePip(payload);
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('PiP no disponible ahora mismo, reintenta'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    ref.read(isGlobalMiniplayerActiveProvider.notifier).state = true;
+    DesktopBridge.nativePipActive.value = true;
+    setState(() {});
+  }
+
   void _handleBackToContent() {
+    _leaveWatch();
+  }
+
+  void _leaveWatch() {
     // El player se abre con `push`: volver con `pop` conserva la ficha y su
     // estado, y mantiene el historial para que el back siga funcionando en
     // cadena (ficha -> calendario -> inicio).

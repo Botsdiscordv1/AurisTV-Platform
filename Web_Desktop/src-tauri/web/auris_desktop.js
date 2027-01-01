@@ -407,6 +407,50 @@
     return tauriInvoke('apply_update');
   };
 
+  // ---------- PiP nativo (Document Picture-in-Picture, sin recarga) ----------
+  // La ventana la abre el navegador con `documentPictureInPicture` y el módulo
+  // `auris_pip.js` mueve el MISMO <video> de la ventana principal: no se vuelve
+  // a cargar el stream. Aquí solo se traduce la API a promesas para Dart.
+
+  /** Abre el PiP con el payload JSON que arma Flutter ({title, subtitle}). */
+  D.enterNativePip = function (payloadJson) {
+    if (!window.AurisPip || typeof window.AurisPip.enter !== 'function') {
+      return Promise.resolve(false);
+    }
+    return Promise.resolve(window.AurisPip.enter(String(payloadJson || '{}'))).catch(
+      function (err) {
+        console.error('[auris-desktop] AurisPip.enter:', err);
+        return false;
+      }
+    );
+  };
+
+  /** Cierra el PiP: 'expand' vuelve al reproductor completo, 'close' no. */
+  D.exitNativePip = function (mode) {
+    if (window.AurisPip && typeof window.AurisPip.exit === 'function') {
+      try {
+        window.AurisPip.exit(String(mode || 'expand'));
+      } catch (e) {
+        console.error('[auris-desktop] AurisPip.exit:', e);
+      }
+    }
+    return Promise.resolve(true);
+  };
+
+  /** ¿Está abierta la ventana PiP? */
+  D.isNativePipActive = function () {
+    return Promise.resolve(!!(window.AurisPip && window.AurisPip.isOpen()));
+  };
+
+  /** Estado del PiP: `{open, expanded, position, duration, playing}`. */
+  D.getNativePipResult = function () {
+    var s =
+      window.AurisPip && typeof window.AurisPip.status === 'function'
+        ? window.AurisPip.status()
+        : {};
+    return Promise.resolve(JSON.stringify(s || {}));
+  };
+
   // ---------- Login social ----------
 
   function isOauthAuthorize(u) {
