@@ -19,6 +19,36 @@
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
   window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
 
+  // Reenvía `console.*` a la consola del proceso (comando `debug_log`): en un
+  // `.exe` de debug el subsistema es `console`, así que los fallos de JS (p. ej.
+  // los del PiP) se ven en la terminal donde se lanza la app.
+  (function () {
+    var levels = ['log', 'info', 'warn', 'error'];
+    levels.forEach(function (level) {
+      var orig = console[level];
+      if (typeof orig !== 'function') return;
+      console[level] = function () {
+        try {
+          var parts = [];
+          for (var j = 0; j < arguments.length; j++) {
+            var a = arguments[j];
+            if (typeof a === 'string') parts.push(a);
+            else if (a && a.stack) parts.push(String(a.stack));
+            else {
+              try { parts.push(JSON.stringify(a)); } catch (e) { parts.push(String(a)); }
+            }
+          }
+          var p = window.__TAURI_INTERNALS__.invoke('debug_log', {
+            level: level,
+            message: parts.join(' ').slice(0, 4000),
+          });
+          if (p && p.catch) p.catch(function () {});
+        } catch (e) {}
+        try { orig.apply(console, arguments); } catch (e) {}
+      };
+    });
+  })();
+
   var D = window.__AURIS_DESKTOP__;
   if (!D || !D.port || !D.token) return;
   if (window.__AURIS_DESKTOP_READY__) return;
@@ -412,17 +442,28 @@
   // `auris_pip.js` mueve el MISMO <video> de la ventana principal: no se vuelve
   // a cargar el stream. Aquí solo se traduce la API a promesas para Dart.
 
-  /** Abre el PiP con el payload JSON que arma Flutter ({title, subtitle}). */
+  /**
+   * Abre el PiP con el payload JSON que arma Flutter ({title, subtitle}).
+   * Resuelve con `''` si abrió, o con el motivo del fallo para que Flutter lo
+   * muestre al usuario (nada de errores silenciosos).
+   */
   D.enterNativePip = function (payloadJson) {
     if (!window.AurisPip || typeof window.AurisPip.enter !== 'function') {
-      return Promise.resolve(false);
+      return Promise.resolve('no se cargó auris_pip.js');
     }
-    return Promise.resolve(window.AurisPip.enter(String(payloadJson || '{}'))).catch(
-      function (err) {
+    return Promise.resolve(window.AurisPip.enter(String(payloadJson || '{}')))
+      .then(function (ok) {
+        if (ok) return '';
+        var reason =
+          window.AurisPip.error && typeof window.AurisPip.error === 'function'
+            ? window.AurisPip.error()
+            : '';
+        return reason || 'no se pudo abrir la ventana PiP';
+      })
+      .catch(function (err) {
         console.error('[auris-desktop] AurisPip.enter:', err);
-        return false;
-      }
-    );
+        return String((err && err.message) || err);
+      });
   };
 
   /** Cierra el PiP: 'expand' vuelve al reproductor completo, 'close' no. */

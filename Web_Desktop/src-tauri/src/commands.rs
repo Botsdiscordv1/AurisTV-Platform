@@ -1,12 +1,27 @@
 //! Comandos Tauri expuestos a la capa JS de escritorio.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::State;
 
 use crate::state::ProxyState;
+
+/// Etiqueta de la ventana PiP abierta (p. ej. `pip-0`). La escribe
+/// `main.rs::on_new_window` al crearla y la lee `auris_pip.js` para poder
+/// arrastrarla (`plugin:window|start_dragging` necesita la etiqueta porque el
+/// comando corre en la ventana principal, no en la hija).
+static PIP_LABEL: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_pip_label(label: String) {
+    *PIP_LABEL.lock().unwrap_or_else(|e| e.into_inner()) = label;
+}
+
+#[tauri::command]
+pub fn pip_window_label() -> String {
+    PIP_LABEL.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 #[derive(Serialize)]
 pub struct ProxyInfo {
@@ -29,6 +44,14 @@ pub fn register_media_host(
     headers: HashMap<String, String>,
 ) -> Result<String, String> {
     state.register_media_host(&url, headers)
+}
+
+/// Log de la página JS a la consola del proceso: en un `.exe` de debug el
+/// subsistema es `console`, así que `println!` se ve en la terminal donde se
+/// lanza. Lo usa `auris_desktop.js` para reenviar `console.*` (fallos del PiP).
+#[tauri::command]
+pub fn debug_log(level: String, message: String) {
+    println!("[js:{level}] {message}");
 }
 
 #[tauri::command]

@@ -606,13 +606,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       'subtitle': widget.episodeTitle ??
           (widget.episode != null ? 'Episodio ${widget.episode}' : ''),
     });
-    final bool ok = await DesktopBridge.enterNativePip(payload);
-    if (!ok) {
+    final String? error = await DesktopBridge.enterNativePip(payload);
+    if (error != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('PiP no disponible ahora mismo, reintenta'),
-          ),
+          SnackBar(content: Text('PiP no disponible: $error')),
         );
       }
       return;

@@ -19,6 +19,7 @@
   'use strict';
 
   var pipWin = null; // Window de la ventana PiP
+  var pipLabel = ''; // Etiqueta Tauri de esa ventana (pip-0, pip-1, …)
   var ui = null; // Referencias a la UI (vive en el documento del PiP)
   var video = null; // El MISMO <video> de la ventana principal
   var expanded = false; // Último modo de cierre (lo lee Dart al restaurar)
@@ -57,7 +58,7 @@
     'text-shadow:0 1px 3px #000}' +
     '#status.hidden{display:none}' +
     '#top{position:absolute;left:0;right:0;top:0;z-index:3;display:flex;align-items:center;' +
-    'gap:8px;padding:8px 8px 18px 12px;' +
+    'gap:8px;padding:8px 8px 18px 12px;cursor:move;' +
     'background:linear-gradient(to bottom,rgba(0,0,0,.62),rgba(0,0,0,0));opacity:0;' +
     'transition:opacity .15s ease}' +
     'body:hover #top,body.show-ui #top{opacity:1}' +
@@ -255,6 +256,7 @@
       card: doc.getElementById('card'),
       stage: doc.getElementById('stage'),
       status: doc.getElementById('status'),
+      top: doc.getElementById('top'),
       title: doc.getElementById('title'),
       play: doc.getElementById('play'),
       back10: doc.getElementById('back10'),
@@ -320,6 +322,22 @@
       stop(e);
       exit('expand');
     });
+
+    // La ventana no tiene barra de título: se arrastra desde la cabecera.
+    // El comando corre en la ventana principal (aquí no hay
+    // `__TAURI_INTERNALS__`), por eso se le pasa la etiqueta `pip-N`.
+    addEvent(uiEvents, ui.top, 'pointerdown', function (e) {
+      if (e.button !== 0 || !pipLabel) return;
+      try {
+        e.preventDefault();
+        var p = window.__TAURI_INTERNALS__.invoke('plugin:window|start_dragging', {
+          label: pipLabel,
+        });
+        if (p && p.catch) p.catch(function () {});
+      } catch (err) {}
+    });
+    // Arrastrar no debe alternar la reproducción (el click burbujea a #card).
+    addEvent(uiEvents, ui.top, 'click', stop);
 
     addEvent(uiEvents, win, 'keydown', function (e) {
       if (e.key === ' ' || e.key === 'k') {
@@ -457,6 +475,7 @@
     setPipMode(false);
     var v = video;
     pipWin = null;
+    pipLabel = '';
     ui = null;
     if (v) parkOrReattach(v);
   }
@@ -482,7 +501,11 @@
     }
   }
 
+  /** Motivo del último fallo de `enter()` (lo muestra Flutter en el SnackBar). */
+  var lastError = '';
+
   function enter(payloadJson) {
+    lastError = '';
     if (pipWin) return Promise.resolve(true);
     var data = {};
     try {
@@ -490,12 +513,14 @@
     } catch (e) {}
     var dpip = window.documentPictureInPicture;
     if (!dpip || typeof dpip.requestWindow !== 'function') {
-      console.warn('[AurisPiP] Document Picture-in-Picture no disponible');
+      lastError = 'este navegador no soporta Document Picture-in-Picture';
+      console.warn('[AurisPiP] ' + lastError);
       return Promise.resolve(false);
     }
     var v = engineVideo();
     if (!v) {
-      console.warn('[AurisPiP] sin <video> que mostrar');
+      lastError = 'no hay ningún vídeo en reproducción';
+      console.warn('[AurisPiP] ' + lastError);
       return Promise.resolve(false);
     }
     expanded = false;
@@ -513,11 +538,24 @@
         setPipMode(true);
         moveVideo();
         addEvent(uiEvents, win, 'pagehide', onClose);
+        // Etiqueta Tauri de la ventana recién creada (la fijó `on_new_window`):
+        // sirve para arrastrarla desde la cabecera.
+        try {
+          var lp = window.__TAURI_INTERNALS__.invoke('pip_window_label');
+          if (lp && lp.then) {
+            lp
+              .then(function (label) {
+                if (pipWin === win) pipLabel = String(label || '');
+              })
+              .catch(function () {});
+          }
+        } catch (e) {}
         // Red de seguridad: si el motor recrea el <video>, adoptar el nuevo.
         watchdog = setInterval(syncVideo, 800);
         return true;
       })
       .catch(function (err) {
+        lastError = String((err && err.message) || err || 'error desconocido');
         console.error('[AurisPiP] requestWindow:', err);
         pipWin = null;
         ui = null;
@@ -555,5 +593,8 @@
     exit: exit,
     isOpen: isOpen,
     status: status,
+    error: function () {
+      return lastError;
+    },
   };
 })();

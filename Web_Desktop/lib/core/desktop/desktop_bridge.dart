@@ -164,25 +164,32 @@ class DesktopBridge {
     return false;
   }
 
-  /// Abre la ventana PiP nativa de Tauri con el payload JSON del stream.
-  static Future<bool> enterNativePip(String payloadJson) async {
+  /// Abre la ventana PiP nativa con el payload JSON del stream.
+  ///
+  /// Devuelve `null` si se abrió, o el motivo del fallo para mostrarlo al
+  /// usuario (p. ej. que WebView2 rechace `requestWindow`).
+  static Future<String?> enterNativePip(String payloadJson) async {
     final desktop = _aurisDesktop;
-    if (desktop == null) return false;
+    if (desktop == null) return 'la app no corre en el escritorio';
     try {
       final JSAny? result = desktop.callMethod(
         'enterNativePip'.toJS,
         payloadJson.toJS,
       );
       final JSAny? value = await (result as JSPromise<JSAny?>).toDart;
-      if (value != null) {
-        try {
-          return (value as JSBoolean).toDart;
-        } catch (_) {}
+      if (value == null) return 'sin respuesta del navegador';
+      try {
+        final String msg = (value as JSString).toDart;
+        return msg.isEmpty ? null : msg;
+      } catch (_) {
+        // Respuesta booleana (versión vieja del puente): `true` = abierto.
+        if ((value as JSBoolean).toDart) return null;
+        return 'no se pudo abrir la ventana PiP';
       }
     } catch (e) {
       debugPrint('[DesktopBridge] enterNativePip error: $e');
+      return e.toString();
     }
-    return false;
   }
 
   /// Cierra la ventana PiP: `'expand'` vuelve al reproductor completo y
