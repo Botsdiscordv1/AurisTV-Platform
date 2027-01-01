@@ -213,10 +213,37 @@ class _GlobalMiniPlayerOverlayState extends ConsumerState<GlobalMiniPlayerOverla
       _pipPollTimer = null;
       final result = await DesktopBridge.getNativePipResult();
       final bool expanded = result?['expanded'] == true;
+      final bool wasPlaying = result?['playing'] == true;
       if (!mounted) return;
       DesktopBridge.nativePipActive.value = false;
       ref.read(isGlobalMiniplayerActiveProvider.notifier).state = false;
+      // Al salir de la PiP el árbol se reconstruye (se va el placeholder y,
+      // con "expandir", se reabre la ruta del player): si el <video> llega a
+      // salir del documento, el navegador lo pausa y quedaría detenido. Si
+      // venía reproduciendo, se reanuda tras el reenganche.
+      if (wasPlaying) _resumeAfterPipExit();
       if (expanded) _expandFullPlayer();
+    });
+  }
+
+  /// Reanuda la reproducción tras un rebuild que haya sacado el `<video>` del
+  /// documento (el navegador pausa el elemento al salir y nadie lo reanuda).
+  /// Mismo criterio y mismos reintentos que `_setViewMode` en WatchScreen.
+  void _resumeAfterPipExit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      const attempts = <Duration>[
+        Duration(milliseconds: 120),
+        Duration(milliseconds: 250),
+        Duration(milliseconds: 400),
+      ];
+      for (final delay in attempts) {
+        await Future<void>.delayed(delay);
+        final player = ref.read(activePlayerProvider).engine;
+        if (player == null || player.state.playing) return;
+        try {
+          await player.play();
+        } catch (_) {}
+      }
     });
   }
 

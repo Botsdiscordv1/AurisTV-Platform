@@ -435,9 +435,20 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       isFullscreen: _isFullscreen,
       // Sin URL reproducible (extract vacío) se sustituye el player por la
       // UI de reintento: el player se quedaría en el spinner para siempre.
-      playerWidget: DesktopBridge.nativePipActive.value && DesktopBridge.isDesktop
-          ? _buildPrimeVideoPipPlaceholder()
-          : (_resolveFailed ? _buildResolveError() : cleanPlayerWidget),
+      // El reproductor vive SIEMPRE en el mismo hueco del árbol (hijo 0 de un
+      // Stack): el placeholder de la PiP se añade y se quita como hijo 1 sin
+      // tocarlo. Si el tipo de `playerWidget` cambiara (Stack ↔ player), Flutter
+      // recrearía el platform view, el <video> saldría del documento y el
+      // navegador lo PAUSA (ver `_setViewMode`): al expandir desde la PiP el
+      // reproductor principal quedaba en pausa.
+      playerWidget: Stack(
+        fit: StackFit.expand,
+        children: [
+          _resolveFailed ? _buildResolveError() : cleanPlayerWidget,
+          if (DesktopBridge.nativePipActive.value && DesktopBridge.isDesktop)
+            _buildPrimeVideoPipPlaceholder(),
+        ],
+      ),
         ),
       ],
     );

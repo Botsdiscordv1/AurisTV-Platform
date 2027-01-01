@@ -11,7 +11,6 @@ mod taskbar;
 mod tray;
 mod update;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -19,10 +18,6 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use state::ProxyState;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
-
-/// Contador para etiquetas únicas de las ventanas PiP (`pip-0`, `pip-1`, …):
-/// cada apertura crea una ventana nueva y la anterior ya fue destruida.
-static PIP_WINDOW_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Argumentos de WebView2 para esta ventana.
 ///
@@ -83,7 +78,6 @@ fn main() {
 }};
 {desktop_js}"
             );
-            let handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                 .title("AurisTV")
                 .inner_size(1280.0, 720.0)
@@ -94,61 +88,14 @@ fn main() {
                 .use_https_scheme(true)
                 .additional_browser_args(WEBVIEW2_BROWSER_ARGS)
                 .initialization_script(script)
-                // Document PiP: `documentPictureInPicture.requestWindow()` pide
-                // una ventana hija y Tauri ≥2.5 la bloquea por defecto
-                // (`InvalidStateError: no window`, tauri#14411). Con `Allow`,
-                // WebView2 crea él mismo una ventana pop-up con barra de
-                // direcciones; con `Create` creamos NOSOTROS la ventana con el
-                // estilo de mini reproductor: 420x260, siempre encima, sin barra
-                // de título y fuera de la barra de tareas.
-                .on_new_window(move |url, features| {
-                    let label = format!(
-                        "pip-{}",
-                        PIP_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed)
-                    );
-                    let builder = WebviewWindowBuilder::new(
-                        &handle,
-                        label.as_str(),
-                        WebviewUrl::External(url),
-                    )
-                    .title("AurisTV")
-                    .inner_size(420.0, 260.0)
-                    .min_inner_size(240.0, 135.0)
-                    .resizable(true)
-                    // Sin barra de título: los botones (expandir/cerrar) y el
-                    // arrastre los lleva el propio mini reproductor.
-                    .decorations(false)
-                    .always_on_top(true)
-                    .skip_taskbar(true)
-                    .focused(true)
-                    .window_features(features);
-                    match builder.build() {
-                        Ok(pip) => {
-                            // Esquina inferior derecha de la pantalla principal.
-                            if let Some(main) = handle.get_webview_window(MAIN_WINDOW) {
-                                if let Ok(Some(mon)) = main.current_monitor() {
-                                    let ws = pip
-                                        .outer_size()
-                                        .unwrap_or(tauri::PhysicalSize::new(420, 260));
-                                    let mp = mon.position();
-                                    let ms = mon.size();
-                                    let _ = pip.set_position(tauri::PhysicalPosition::new(
-                                        mp.x + ms.width as i32 - ws.width as i32 - 16,
-                                        mp.y + ms.height as i32 - ws.height as i32 - 16,
-                                    ));
-                                }
-                            }
-                            // La etiqueta la pide `auris_pip.js` para arrastrar
-                            // la ventana desde su cabecera.
-                            commands::set_pip_label(label);
-                            tauri::webview::NewWindowResponse::Create { window: pip }
-                        }
-                        Err(err) => {
-                            eprintln!("[pip] no se pudo crear la ventana PiP: {err}");
-                            tauri::webview::NewWindowResponse::Deny
-                        }
-                    }
-                })
+                // La PiP ya NO usa `documentPictureInPicture` (esa ventana la
+                // creábamos nosotros): se usa la PiP nativa de `<video>`, que
+                // no pasa por aquí. Este handler queda solo para los
+                // `window.open` legítimos (popup de login OAuth, anuncios):
+                // Tauri ≥2.5 los bloquea por defecto (`InvalidStateError: no
+                // window`, tauri#14411), así que se permite y WebView2 crea
+                // su propia ventana pop-up.
+                .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Allow)
                 .build()?;
             // Cerrar con la X (o Alt+F4) oculta la app en la bandeja.
             // Solo se sale de verdad desde "Salir" en la bandeja o al actualizar.
@@ -177,7 +124,7 @@ fn main() {
             commands::get_proxy_info,
             commands::register_media_host,
             commands::debug_log,
-            commands::pip_window_label,
+            commands::focus_main_window,
             commands::update_playback_state,
             commands::update_playback_timeline,
             commands::open_oauth_popup,

@@ -1,32 +1,77 @@
 //! Comandos Tauri expuestos a la capa JS de escritorio.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::state::ProxyState;
-
-/// Etiqueta de la ventana PiP abierta (p. ej. `pip-0`). La escribe
-/// `main.rs::on_new_window` al crearla y la lee `auris_pip.js` para poder
-/// arrastrarla (`plugin:window|start_dragging` necesita la etiqueta porque el
-/// comando corre en la ventana principal, no en la hija).
-static PIP_LABEL: Mutex<String> = Mutex::new(String::new());
-
-pub fn set_pip_label(label: String) {
-    *PIP_LABEL.lock().unwrap_or_else(|e| e.into_inner()) = label;
-}
-
-#[tauri::command]
-pub fn pip_window_label() -> String {
-    PIP_LABEL.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
 
 #[derive(Serialize)]
 pub struct ProxyInfo {
     pub port: u16,
     pub token: String,
+}
+
+/// Devuelve el foco —y el primer plano— a la ventana principal.
+///
+/// Se llama al cerrar la PiP. Windows solo acepta `SetForegroundWindow` del
+/// proceso que recibió la última entrada del usuario y, al salir de la PiP,
+/// esa entrada fue del navegador: sin este truco la ventana principal se
+/// quedaba detrás de la app que el usuario tuviera abierta.
+#[tauri::command]
+pub fn focus_main_window(app: tauri::AppHandle) {
+    let Some(win) = app.get_webview_window(crate::MAIN_WINDOW) else {
+        eprintln!("[pip] focus_main: no hay ventana principal");
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        bring_to_front(hwnd.0 as isize);
+    }
+}
+
+/// `ShowWindow` + `BringWindowToTop` + `SetForegroundWindow`, compartiendo la
+/// cola de entrada con el hilo que ahora tiene el foco (`AttachThreadInput`),
+/// que es el único modo de saltarse el bloqueo de primer plano de Windows.
+#[cfg(windows)]
+fn bring_to_front(raw: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+
+    unsafe {
+        let hwnd = HWND(raw as *mut _);
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+
+        let fg = GetForegroundWindow();
+        let fg_tid = if fg != hwnd {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let cur_tid = GetCurrentThreadId();
+        let attached =
+            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+
+        let top = BringWindowToTop(hwnd).is_ok();
+        let focused = SetForegroundWindow(hwnd).as_bool();
+
+        if attached {
+            let _ = AttachThreadInput(fg_tid, cur_tid, false);
+        }
+        eprintln!("[pip] focus_main hwnd={raw:#x} top={top} focused={focused}");
+    }
 }
 
 #[tauri::command]

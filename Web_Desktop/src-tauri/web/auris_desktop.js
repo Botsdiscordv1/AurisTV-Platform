@@ -437,10 +437,10 @@
     return tauriInvoke('apply_update');
   };
 
-  // ---------- PiP nativo (Document Picture-in-Picture, sin recarga) ----------
-  // La ventana la abre el navegador con `documentPictureInPicture` y el módulo
-  // `auris_pip.js` mueve el MISMO <video> de la ventana principal: no se vuelve
-  // a cargar el stream. Aquí solo se traduce la API a promesas para Dart.
+  // ---------- PiP nativa de vídeo (Picture-in-Picture, sin recarga) ----------
+  // La ventana flotante la dibuja Chromium con `video.requestPictureInPicture()`
+  // y el <video> sigue en su sitio en la ventana principal: no se vuelve a
+  // cargar el stream. Aquí solo se traduce la API a promesas para Dart.
 
   /**
    * Abre el PiP con el payload JSON que arma Flutter ({title, subtitle}).
