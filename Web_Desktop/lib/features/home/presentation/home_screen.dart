@@ -455,6 +455,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final logoHeight = isUltraCompact ? 24.0 : (isCompactDesktop ? 28.0 : 32.0);
     final navHeight = isCompactDesktop ? 70.0 : 80.0;
     
+    if (!useMobileLayout) {
+      return AurisDesktopNavBar(
+        currentCategory: currentCategory,
+        onCategoryChanged: _handleCategoryChange,
+        isScrolled: _isScrolled,
+      );
+    }
+
     if (useMobileLayout) {
       return ClipRect(
         child: BackdropFilter(
