@@ -23,6 +23,7 @@ import 'features/remote_control/presentation/providers/remote_control_provider.d
 import 'features/remote_control/data/models/remote_device.dart';
 
 Future<void> main() async {
+  // Redeploy trigger: Web production build
   usePathUrlStrategy(); // Usa URLs limpias sin # para web
   // Senior Web Fix: Hace que context.push() sincronice y actualice la URL en el navegador
   GoRouter.optionURLReflectsImperativeAPIs = true;
