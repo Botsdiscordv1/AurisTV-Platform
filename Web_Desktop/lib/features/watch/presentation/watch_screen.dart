@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -207,6 +208,19 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     }
   }
 
+  Timer? _embedGraceTimer;
+  String _pendingEmbedUrl = '';
+
+  bool _isDirectMediaUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('.m3u8') ||
+        lower.contains('.mpd') ||
+        lower.contains('.mp4') ||
+        lower.contains('.mkv') ||
+        lower.contains('.webm') ||
+        lower.contains('127.0.0.1');
+  }
+
   @override
   Widget build(BuildContext context) {
     // Resolver la fuente real del video via SSE/extract
@@ -219,19 +233,47 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // ── Guardia de URL: sólo actualizamos cuando llega una URL nueva ──
     // Sin esto, cada rebuild (theater mode, etc.) re-abría el stream.
     extractAsync.whenData((result) {
-      final resolvedUrl = result.url.isNotEmpty
+      final candidateUrl = result.url.isNotEmpty
           ? result.url
           : (result.tracks.firstOrNull?.url ?? '');
 
-      if (resolvedUrl.isNotEmpty) {
+      if (candidateUrl.isNotEmpty) {
         // Resolvió: se cancela el reintento automático de fallo.
         _resolveTimeout?.cancel();
         _resolveFailed = false;
       }
-      if (resolvedUrl.isNotEmpty && _lastOpenedUrl != resolvedUrl) {
-        _lastOpenedUrl = resolvedUrl;
-        debugPrint('[WebWatch] Nueva URL resuelta: $resolvedUrl');
 
+      if (candidateUrl.isNotEmpty && _isDirectMediaUrl(candidateUrl)) {
+        _embedGraceTimer?.cancel();
+        _embedGraceTimer = null;
+        _pendingEmbedUrl = '';
+        if (_lastOpenedUrl != candidateUrl) {
+          _lastOpenedUrl = candidateUrl;
+          debugPrint('[WebWatch] Stream directo prioritario: $candidateUrl');
+        }
+      } else if (candidateUrl.isNotEmpty && _lastOpenedUrl != candidateUrl) {
+        if (!extractAsync.isLoading) {
+          _embedGraceTimer?.cancel();
+          _embedGraceTimer = null;
+          _pendingEmbedUrl = '';
+          _lastOpenedUrl = candidateUrl;
+          debugPrint('[WebWatch] Embed único disponible: $candidateUrl');
+        } else if (_pendingEmbedUrl != candidateUrl) {
+          _pendingEmbedUrl = candidateUrl;
+          _embedGraceTimer?.cancel();
+          _embedGraceTimer = Timer(const Duration(seconds: 3), () {
+            if (!mounted || _lastOpenedUrl.isNotEmpty) return;
+            if (_pendingEmbedUrl.isNotEmpty) {
+              setState(() {
+                _lastOpenedUrl = _pendingEmbedUrl;
+              });
+              debugPrint('[WebWatch] Grace period agotado -> usando embed: $_pendingEmbedUrl');
+            }
+          });
+        }
+      }
+
+      if (candidateUrl.isNotEmpty) {
         // Actualizar tracks en el provider sin detener la reproducción activa
         final playableTracks =
             result.tracks.where((t) => !t.isDownload).toList();
@@ -351,7 +393,56 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     final bool isAmbientEnabled =
         ref.watch(settingsProvider.select((s) => s.ambientModeEnabled));
 
-    final Widget cleanPlayerWidget = CleanEmbeddedPlayer(
+    final bool useIframeFallback =
+        resolvedUrl.isNotEmpty && !_isDirectMediaUrl(resolvedUrl);
+
+    final Widget cleanPlayerWidget = useIframeFallback
+        ? Stack(
+            children: [
+              HtmlElementView.fromTagName(
+                key: ValueKey('embed-iframe-$resolvedUrl'),
+                tagName: 'iframe',
+                onElementCreated: (element) {
+                  final el = element as web.HTMLIFrameElement;
+                  el.src = resolvedUrl;
+                  el.style.border = 'none';
+                  el.style.width = '100%';
+                  el.style.height = '100%';
+                  el.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+                  el.allowFullscreen = true;
+                },
+              ),
+              Positioned(
+                top: 12,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.info_outline, size: 15, color: Colors.amberAccent),
+                          SizedBox(width: 6),
+                          Text(
+                            'Fuente disponible solo en embed: usando reproductor externo',
+                            style: TextStyle(color: Colors.white, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          )
+        : CleanEmbeddedPlayer(
       // ValueKey garantiza que el widget se reconstruye cuando cambia
       // el episodio o la URL, forzando la carga limpia del nuevo episodio
       key: ValueKey('${widget.episode}_${resolvedUrl.isNotEmpty ? resolvedUrl : "__loading__"}'),

@@ -240,4 +240,39 @@ class DesktopBridge {
       debugPrint('[DesktopBridge] invokeTauri $cmd error: $e');
     }
   }
+
+  static bool get isTauri => _aurisDesktop != null;
+
+  static final Map<String, Map<String, dynamic>> _embedCache = {};
+
+  /// Resuelve un embed en segundo plano usando una WebView oculta de Tauri.
+  /// Devuelve `{streamUrl, proxiedUrl, headers}` o `null` si falla o no es Tauri.
+  static Future<Map<String, dynamic>?> resolveEmbed(
+    String url, {
+    int timeoutMs = 15000,
+  }) async {
+    if (_aurisDesktop == null) return null;
+    final cached = _embedCache[url];
+    if (cached != null) return cached;
+    try {
+      final ctx = globalContext;
+      final ti = ctx['__TAURI_INTERNALS__'] as JSObject?;
+      final invokeFn = ti?['invoke'] as JSFunction?;
+      if (invokeFn == null) return null;
+
+      final args = {'url': url, 'timeoutMs': timeoutMs}.jsify();
+      final promise = invokeFn.callAsFunction(null, 'resolve_embed'.toJS, args) as JSPromise?;
+      if (promise == null) return null;
+      final res = await promise.toDart;
+      final dartRes = res.dartify();
+      if (dartRes is Map) {
+        final map = Map<String, dynamic>.from(dartRes);
+        _embedCache[url] = map;
+        return map;
+      }
+    } catch (e) {
+      debugPrint('[DesktopBridge] resolveEmbed error: $e');
+    }
+    return null;
+  }
 }

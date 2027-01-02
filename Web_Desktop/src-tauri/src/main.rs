@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod embed_resolver;
 mod keep_awake;
 mod media_keys;
 mod oauth;
@@ -109,6 +110,7 @@ fn main() {
                 }
             });
             let handle = app.handle();
+            app.manage(Arc::new(embed_resolver::EmbedResolverState::default()));
             #[cfg(target_os = "windows")]
             {
                 if let Ok(hwnd) = window.hwnd() {
@@ -123,6 +125,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_proxy_info,
             commands::register_media_host,
+            embed_resolver::resolve_embed,
+            embed_resolver::report_resolved_embed,
             commands::debug_log,
             commands::focus_main_window,
             commands::update_playback_state,
