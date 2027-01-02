@@ -9,6 +9,7 @@ import '../../../core/utils/responsive_utils.dart';
 import 'package:auris_core/auris_core.dart';
 import 'providers/settings_provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import '../../home/presentation/home_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -20,29 +21,52 @@ class SettingsScreen extends ConsumerWidget {
     const primaryColor = AurisPalette.brand;
     final isMobile = ResponsiveUtils.isMobile(context);
 
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1200;
+
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      appBar: AppBar(
-        title: const Text('Ajustes'),
-        backgroundColor: const Color(0xFF0B0B0D),
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded),
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/inicio');
-            }
-          },
-        ),
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 800),
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            children: [
+      appBar: isDesktop
+          ? null
+          : AppBar(
+              title: const Text('Ajustes'),
+              backgroundColor: const Color(0xFF0B0B0D),
+              surfaceTintColor: Colors.transparent,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_ios_new_rounded),
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/inicio');
+                  }
+                },
+              ),
+            ),
+      body: Column(
+        children: [
+          if (isDesktop)
+            AurisDesktopNavBar(
+              currentCategory: '',
+              isProfileActive: true,
+              onCategoryChanged: (cat) {
+                const routes = {
+                  'inicio': '/inicio',
+                  'animes': '/animes',
+                  'películas': '/peliculas',
+                  'series': '/series',
+                  'kdrama': '/kdramas',
+                  'live': '/live',
+                };
+                context.go(routes[cat] ?? '/inicio');
+              },
+            ),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 800),
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  children: [
               // SECCIÓN: CUENTA
               const _SectionHeader(title: 'Cuenta'),
               _SettingsCard(
@@ -300,6 +324,9 @@ class SettingsScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+          ),
+        ],
       ),
     );
   }

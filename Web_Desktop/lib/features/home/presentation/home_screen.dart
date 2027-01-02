@@ -610,7 +610,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 const SizedBox(width: 4),
                 _FocusIconButton(
                   icon: AurisIcons.search,
-                  size: isUltraCompact ? 13 : (isCompactDesktop ? 13 : 14),
+                  size: isUltraCompact ? 15 : (isCompactDesktop ? 16 : 18),
                   onPressed: () => context.go('/catalogo'),
                 ),
                 const SizedBox(width: 8),
@@ -620,7 +620,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 if (!isUltraCompact) ...[
                   _FocusIconButton(
                     icon: AurisIcons.grid,
-                    size: isCompactDesktop ? 13 : 14,
+                    size: isCompactDesktop ? 16 : 18,
                     onPressed: () => context.push('/calendario'),
                   ),
                   const SizedBox(width: 8),
@@ -673,8 +673,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return _FocusIconButton(
           onPressed: () => context.go('/settings'),
           builder: (context, isSelected) => Container(
-            width: isUltra ? 24 : (isCompact ? 28 : 32),
-            height: isUltra ? 24 : (isCompact ? 28 : 32),
+            width: isUltra ? 26 : (isCompact ? 30 : 34),
+            height: isUltra ? 26 : (isCompact ? 30 : 34),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
@@ -747,6 +747,212 @@ class _AuthButtonState extends State<_AuthButton> {
           ),
         );
       },
+    );
+  }
+}
+
+class AurisDesktopNavBar extends ConsumerWidget {
+  final String currentCategory;
+  final ValueChanged<String> onCategoryChanged;
+  final bool isScrolled;
+  final bool isSearchActive;
+  final bool isGridActive;
+  final bool isProfileActive;
+
+  const AurisDesktopNavBar({
+    super.key,
+    required this.currentCategory,
+    required this.onCategoryChanged,
+    this.isScrolled = false,
+    this.isSearchActive = false,
+    this.isGridActive = false,
+    this.isProfileActive = false,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isCompactDesktop = context.breakpoint < Breakpoint.xl;
+    final isUltraCompact = context.breakpoint <= Breakpoint.lg;
+    final horizontalPadding = ResponsiveUtils.horizontalPadding(context);
+    final logoHeight = isUltraCompact ? 24.0 : (isCompactDesktop ? 28.0 : 32.0);
+    final navHeight = isCompactDesktop ? 70.0 : 80.0;
+    final double desktopTopInset = DesktopBridge.isTauri ? 28.0 : 0.0;
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: isScrolled ? 20.0 : 0.0, sigmaY: isScrolled ? 20.0 : 0.0),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          height: navHeight + desktopTopInset,
+          decoration: BoxDecoration(
+            color: isScrolled ? const Color(0xFF000000).withOpacity(0.4) : Colors.transparent,
+            border: Border(
+              bottom: BorderSide(
+                color: isScrolled ? Colors.white.withOpacity(0.1) : Colors.transparent,
+                width: 0.5,
+              ),
+            ),
+          ),
+          child: Container(
+            padding: EdgeInsets.only(
+              left: horizontalPadding,
+              right: horizontalPadding,
+              top: desktopTopInset,
+            ),
+            child: Row(
+              children: [
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => onCategoryChanged('inicio'),
+                    child: SvgPicture.asset(
+                      'assets/icons/auris-logo-web-flat.svg',
+                      height: logoHeight,
+                      colorFilter: const ColorFilter.mode(AurisPalette.brand, BlendMode.srcIn),
+                    ),
+                  ),
+                ),
+                SizedBox(width: isUltraCompact ? 8 : (isCompactDesktop ? 20 : 40)),
+                _PillNavBar(
+                  currentCategory: currentCategory,
+                  isCompact: isCompactDesktop,
+                  isUltraCompact: isUltraCompact,
+                  onCategoryChanged: onCategoryChanged,
+                ),
+                const Spacer(),
+                const SizedBox(width: 4),
+                if (isSearchActive)
+                  Container(
+                    width: isUltraCompact ? 30 : 34,
+                    height: isUltraCompact ? 30 : 34,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: AurisIcon(
+                        AurisIcons.search,
+                        color: Colors.black,
+                        size: isUltraCompact ? 15 : (isCompactDesktop ? 16 : 18),
+                      ),
+                    ),
+                  )
+                else
+                  _FocusIconButton(
+                    icon: AurisIcons.search,
+                    size: isUltraCompact ? 15 : (isCompactDesktop ? 16 : 18),
+                    onPressed: () => context.go('/catalogo'),
+                  ),
+                const SizedBox(width: 8),
+                const _LanguageSelector(),
+                const SizedBox(width: 8),
+                if (!isUltraCompact) ...[
+                  if (isGridActive)
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: AurisIcon(
+                          AurisIcons.grid,
+                          color: Colors.black,
+                          size: isCompactDesktop ? 16 : 18,
+                        ),
+                      ),
+                    )
+                  else
+                    _FocusIconButton(
+                      icon: AurisIcons.grid,
+                      size: isCompactDesktop ? 16 : 18,
+                      onPressed: () => context.push('/calendario'),
+                    ),
+                  const SizedBox(width: 8),
+                ],
+                _NavUserAvatar(
+                  isCompact: isUltraCompact ? true : isCompactDesktop,
+                  isActive: isProfileActive,
+                ),
+                SizedBox(width: isCompactDesktop ? 0 : 4),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavUserAvatar extends ConsumerWidget {
+  final bool isCompact;
+  final bool isActive;
+  const _NavUserAvatar({required this.isCompact, this.isActive = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authProvider);
+    if (user == null) {
+      if (isActive) {
+        return Container(
+          width: isCompact ? 30.0 : 34.0,
+          height: isCompact ? 30.0 : 34.0,
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+          ),
+          child: Center(
+            child: AurisIcon(
+              AurisIcons.user,
+              color: Colors.black,
+              size: isCompact ? 13 : 14,
+            ),
+          ),
+        );
+      }
+      return _FocusIconButton(
+        icon: AurisIcons.user,
+        size: isCompact ? 13 : 14,
+        onPressed: () => context.go('/settings'),
+      );
+    }
+    final hasPhoto = user.photoUrl != null && user.photoUrl!.isNotEmpty;
+    final size = isCompact ? 30.0 : 34.0;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => context.go('/settings'),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isActive && !hasPhoto ? Colors.white : null,
+            border: Border.all(
+              color: isActive ? Colors.white : Colors.white24,
+              width: isActive ? 2.0 : 1.5,
+            ),
+            image: hasPhoto
+                ? DecorationImage(
+                    image: user.photoUrl!.startsWith('assets/')
+                        ? AssetImage(user.photoUrl!) as ImageProvider
+                        : NetworkImage(user.photoUrl!),
+                    fit: BoxFit.cover,
+                  )
+                : null,
+          ),
+          child: !hasPhoto
+              ? Center(
+                  child: AurisIcon(
+                    AurisIcons.user,
+                    color: isActive ? Colors.black : Colors.white70,
+                    size: isCompact ? 16 : 18,
+                  ),
+                )
+              : null,
+        ),
+      ),
     );
   }
 }

@@ -9,6 +9,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:auris_core/auris_core.dart';
 import '../../../core/desktop/desktop_bridge.dart';
+import '../../home/presentation/home_screen.dart';
 import 'package:auris_web_desktop/core/router/app_router.dart';
 import 'package:auris_web_desktop/core/utils/responsive_utils.dart';
 import 'package:auris_web_desktop/core/utils/url_utils.dart';
@@ -244,7 +245,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> with RouteAware {
         backgroundColor: const Color(0xFF0B0B0D),
         body: Column(
           children: [
-            _SearchDesktopHeader(topInset: desktopTopInset),
+            AurisDesktopNavBar(
+              currentCategory: '',
+              isSearchActive: true,
+              onCategoryChanged: (cat) {
+                const routes = {
+                  'inicio': '/inicio',
+                  'animes': '/animes',
+                  'películas': '/peliculas',
+                  'series': '/series',
+                  'kdrama': '/kdramas',
+                  'live': '/live',
+                };
+                context.go(routes[cat] ?? '/inicio');
+              },
+            ),
             Padding(
               padding: EdgeInsets.fromLTRB(contentPadding, 8, contentPadding, 12),
               child: Row(
@@ -975,7 +990,7 @@ class _SearchDesktopHeader extends StatelessWidget {
               child: TextButton(
                 onPressed: () => context.go(item.$2),
                 style: TextButton.styleFrom(
-                  foregroundColor: Colors.white70,
+                  foregroundColor: Colors.white,
                   padding: EdgeInsets.symmetric(
                     horizontal: isUltraCompact ? 7 : (isCompactDesktop ? 11 : 18),
                     vertical: 10,
@@ -986,7 +1001,7 @@ class _SearchDesktopHeader extends StatelessWidget {
                   item.$1,
                   style: TextStyle(
                     fontSize: isUltraCompact ? 13 : (isCompactDesktop ? 14 : 15),
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),

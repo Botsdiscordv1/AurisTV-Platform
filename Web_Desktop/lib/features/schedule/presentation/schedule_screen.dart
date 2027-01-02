@@ -7,6 +7,7 @@ import '../../../core/utils/url_utils.dart';
 import '../../../core/utils/responsive_utils.dart';
 import 'package:auris_core/auris_core.dart';
 import '../../../shared/widgets/airing_countdown_badge.dart';
+import '../../home/presentation/home_screen.dart';
 
 final _scheduleProvider = FutureProvider<ScheduleResponse>((ref) async {
   final repo = ref.watch(aurisRepositoryProvider);
@@ -61,7 +62,10 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(
+      backgroundColor: const Color(0xFF0B0B0D),
+      appBar: MediaQuery.sizeOf(context).width >= 1200
+          ? null
+          : AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded),
           onPressed: () {
@@ -76,13 +80,35 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         backgroundColor: const Color(0xFF0B0B0D),
         surfaceTintColor: Colors.transparent,
       ),
-      body: scheduleAsync.when(
-        data: (schedule) => _ScheduleBody(schedule: schedule),
-        loading: () => const Center(child: CircularProgressIndicator(color: AurisPalette.brand)),
-        error: (err, _) => Center(
-          child: Text('Error: $err',
-              style: const TextStyle(color: Colors.white54)),
-        ),
+      body: Column(
+        children: [
+          if (MediaQuery.sizeOf(context).width >= 1200)
+            AurisDesktopNavBar(
+              currentCategory: '',
+              isGridActive: true,
+              onCategoryChanged: (cat) {
+                const routes = {
+                  'inicio': '/inicio',
+                  'animes': '/animes',
+                  'películas': '/peliculas',
+                  'series': '/series',
+                  'kdrama': '/kdramas',
+                  'live': '/live',
+                };
+                context.go(routes[cat] ?? '/inicio');
+              },
+            ),
+          Expanded(
+            child: scheduleAsync.when(
+              data: (schedule) => _ScheduleBody(schedule: schedule),
+              loading: () => const Center(child: CircularProgressIndicator(color: AurisPalette.brand)),
+              error: (err, _) => Center(
+                child: Text('Error: $err',
+                    style: const TextStyle(color: Colors.white54)),
+              ),
+            ),
+          ),
+        ],
       ),
     ),
     );
