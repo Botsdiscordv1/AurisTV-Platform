@@ -108,7 +108,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             filter: ImageFilter.blur(sigmaX: _isScrolled ? 20 : 0, sigmaY: _isScrolled ? 20 : 0),
             child: AppBar(
               leading: IconButton(
-                icon: AurisIcon(AurisIcons.chevronLeft),
+                icon: AurisIcon(AurisIcons.chevronLeft, color: Colors.white),
                 onPressed: () {
                   if (context.canPop()) {
                     context.pop();

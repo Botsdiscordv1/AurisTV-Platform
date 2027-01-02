@@ -72,21 +72,22 @@ class SearchGenresGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final isMobile = ResponsiveUtils.isMobile(context);
     final isDesktop = MediaQuery.sizeOf(context).width >= 1200;
+    final double hPadding = ResponsiveUtils.horizontalPadding(context);
 
     int crossAxisCount = isMobile ? 2 : (isDesktop ? 4 : 3);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 24, 16, 12),
-          child: Text('Explorar géneros',
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPadding, 24, hPadding, 12),
+          child: const Text('Explorar géneros',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
         ),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(horizontal: hPadding),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount,
             crossAxisSpacing: 10,

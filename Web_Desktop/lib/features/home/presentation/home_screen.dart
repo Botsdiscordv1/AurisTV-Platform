@@ -11,6 +11,7 @@ import 'package:auris_core/auris_core.dart';
 import '../../../core/utils/responsive_utils.dart';
 import '../../../core/utils/web_utils.dart';
 import '../../../core/utils/url_utils.dart';
+import '../../../core/desktop/desktop_bridge.dart';
 import '../widgets/content_row.dart';
 import '../widgets/editorial_content_row.dart';
 import '../widgets/wide_content_row.dart';
@@ -300,6 +301,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 const SliverToBoxAdapter(child: LiveCatalogNotice()),
 
               // 1. Banner Principal (Conectado al Sistema Editorial del Servidor)
+              if (DesktopBridge.isTauri)
+                const SliverToBoxAdapter(child: SizedBox(height: 28)),
               heroBannerItemsAsync.when(
                 data: (displayItems) {
                   if (displayItems.isEmpty) {
@@ -566,12 +569,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
+    final double desktopTopInset = DesktopBridge.isTauri ? 28.0 : 0.0;
+
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: _isScrolled ? 20.0 : 0.0, sigmaY: _isScrolled ? 20.0 : 0.0),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
-          height: navHeight,
+          height: navHeight + desktopTopInset,
           decoration: BoxDecoration(
             color: _isScrolled ? const Color(0xFF000000).withOpacity(0.4) : Colors.transparent,
             border: Border(
@@ -582,7 +587,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            padding: EdgeInsets.only(
+              left: horizontalPadding,
+              right: horizontalPadding,
+              top: desktopTopInset,
+            ),
             child: Row(
               children: [
                 SvgPicture.asset(

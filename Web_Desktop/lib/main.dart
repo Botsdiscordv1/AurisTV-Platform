@@ -138,18 +138,17 @@ class AurisApp extends StatelessWidget {
             child: RemoteCommandListener(
             child: MinWidthWrapper(
               minWidth: 360, 
-              child: Column(
+              child: Stack(
+                fit: StackFit.expand, // Senior Fix: Garantiza que el contenido principal llene la pantalla
                 children: [
-                  const DesktopTitleBar(),
-                  Expanded(
-                    child: Stack(
-                      fit: StackFit.expand, // Senior Fix: Garantiza que el contenido principal llene la pantalla
-                      children: [
-                        child,
-                        // Senior: Floating MiniPlayer (Global y Persistente)
-                        const GlobalMiniPlayerOverlay(),
-                      ],
-                    ),
+                  child,
+                  // Senior: Floating MiniPlayer (Global y Persistente)
+                  const GlobalMiniPlayerOverlay(),
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: DesktopTitleBar(),
                   ),
                 ],
               ),

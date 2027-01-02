@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:collection/collection.dart';
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:auris_core/auris_core.dart';
+import '../../../core/desktop/desktop_bridge.dart';
 import 'package:auris_web_desktop/core/router/app_router.dart';
 import 'package:auris_web_desktop/core/utils/responsive_utils.dart';
 import 'package:auris_web_desktop/core/utils/url_utils.dart';
@@ -233,30 +235,160 @@ class _SearchScreenState extends ConsumerState<SearchScreen> with RouteAware {
     final isDesktop = width >= 1200;
     final hPadding = isDesktop ? 24.0 : 16.0;
 
+    final double desktopTopInset = DesktopBridge.isTauri ? 28.0 : 0.0;
+    final double contentPadding = ResponsiveUtils.horizontalPadding(context);
+    final double backBtnLeft = isDesktop ? (contentPadding - 36.0).clamp(8.0, 24.0) : hPadding;
+
+    if (isDesktop) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF0B0B0D),
+        body: Column(
+          children: [
+            _SearchDesktopHeader(topInset: desktopTopInset),
+            Padding(
+              padding: EdgeInsets.fromLTRB(contentPadding, 8, contentPadding, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: RepaintBoundary(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1A1A),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _isFocused ? AurisPalette.brand : Colors.white.withValues(alpha: 0.08),
+                            width: _isFocused ? 1.8 : 1.5,
+                          ),
+                          boxShadow: _isFocused
+                              ? [
+                                  BoxShadow(
+                                    color: AurisPalette.brand.withValues(alpha: 0.12),
+                                    blurRadius: 15,
+                                    spreadRadius: 1,
+                                  ),
+                                ]
+                              : [],
+                        ),
+                        child: TextField(
+                          controller: _searchController,
+                          focusNode: _focusNode,
+                          autofocus: _currentQuery.isEmpty,
+                          style: const TextStyle(color: Colors.white, fontSize: 15),
+                          cursorColor: AurisPalette.brand,
+                          decoration: InputDecoration(
+                            hintText: _dynamicPlaceholder,
+                            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 15),
+                            prefixIcon: Padding(
+                              padding: const EdgeInsets.only(left: 14, right: 10),
+                              child: AurisIcon(
+                                AurisIcons.search,
+                                color: _isFocused ? AurisPalette.brand : Colors.white38,
+                                size: 18,
+                              ),
+                            ),
+                            prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 20),
+                            suffixIcon: _searchController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 20),
+                                    onPressed: _clearSearch,
+                                  )
+                                : null,
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onChanged: _onSearchChanged,
+                          onSubmitted: _onSearchSubmitted,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    height: 52,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1A1A1A),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedCategory,
+                        dropdownColor: const Color(0xFF1A1A1A),
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white38, size: 20),
+                        borderRadius: BorderRadius.circular(12),
+                        style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w500),
+                        items: const [
+                          DropdownMenuItem(value: 'all', child: Text('Todo')),
+                          DropdownMenuItem(value: 'peliculas', child: Text('Películas')),
+                          DropdownMenuItem(value: 'series', child: Text('Series')),
+                          DropdownMenuItem(value: 'anime', child: Text('Anime')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedCategory = val);
+                            _updateUrl();
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: GestureDetector(
+                onTap: () => FocusScope.of(context).unfocus(),
+                child: _currentQuery.isEmpty
+                    ? _buildPreSearchState()
+                    : _SearchResultsGrid(
+                        query: _currentQuery,
+                        category: _selectedCategory,
+                        onContentTap: _onContentTap,
+                      ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B0B0D),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        toolbarHeight: 80,
+        toolbarHeight: 80 + desktopTopInset,
         automaticallyImplyLeading: false,
         titleSpacing: 0,
         title: Padding(
-          padding: EdgeInsets.symmetric(horizontal: hPadding),
+          padding: EdgeInsets.only(
+            left: backBtnLeft,
+            right: hPadding,
+            top: desktopTopInset,
+          ),
           child: Row(
             children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white70, size: 20),
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.go('/inicio');
-                  }
-                },
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white70, size: 20),
+                  onPressed: () {
+                    if (context.canPop()) {
+                      context.pop();
+                    } else {
+                      context.go('/inicio');
+                    }
+                  },
+                ),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: isDesktop ? 4 : 12),
               Expanded(
                 child: RepaintBoundary(
                   child: AnimatedContainer(
@@ -374,14 +506,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> with RouteAware {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 40, right: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _ContinueWatchingSection(),
-                  RepaintBoundary(child: SearchGenresGrid(onGenreTap: _performSearch)),
-                ],
+            child: ClipRect(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 40, right: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _ContinueWatchingSection(),
+                    RepaintBoundary(child: SearchGenresGrid(onGenreTap: _performSearch)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -791,6 +925,85 @@ class _StaggeredResultItemState extends State<_StaggeredResultItem> with SingleT
       child: SlideTransition(
         position: _slideAnimation,
         child: widget.child,
+      ),
+    );
+  }
+}
+
+
+class _SearchDesktopHeader extends StatelessWidget {
+  final double topInset;
+
+  const _SearchDesktopHeader({required this.topInset});
+
+  @override
+  Widget build(BuildContext context) {
+    final isCompactDesktop = context.breakpoint < Breakpoint.xl;
+    final isUltraCompact = context.breakpoint <= Breakpoint.lg;
+    final hPadding = ResponsiveUtils.horizontalPadding(context);
+    final logoHeight = isUltraCompact ? 24.0 : (isCompactDesktop ? 28.0 : 32.0);
+    final navHeight = isCompactDesktop ? 70.0 : 80.0;
+    const items = [
+      ('Inicio', '/inicio'),
+      ('Animes', '/animes'),
+      ('Películas', '/peliculas'),
+      ('Series', '/series'),
+      ('KDramas', '/kdramas'),
+      ('Live', '/live'),
+    ];
+
+    return Container(
+      height: navHeight + topInset,
+      padding: EdgeInsets.only(left: hPadding, right: hPadding, top: topInset),
+      child: Row(
+        children: [
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: () => context.go('/inicio'),
+              child: SvgPicture.asset(
+                'assets/icons/auris-logo-web-flat.svg',
+                height: logoHeight,
+                colorFilter: const ColorFilter.mode(AurisPalette.brand, BlendMode.srcIn),
+              ),
+            ),
+          ),
+          SizedBox(width: isUltraCompact ? 8 : (isCompactDesktop ? 20 : 40)),
+          for (final item in items)
+            Padding(
+              padding: EdgeInsets.only(right: isUltraCompact ? 2 : (isCompactDesktop ? 6 : 8)),
+              child: TextButton(
+                onPressed: () => context.go(item.$2),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isUltraCompact ? 7 : (isCompactDesktop ? 11 : 18),
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                ),
+                child: Text(
+                  item.$1,
+                  style: TextStyle(
+                    fontSize: isUltraCompact ? 13 : (isCompactDesktop ? 14 : 15),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          const Spacer(),
+          if (!isUltraCompact) ...[
+            IconButton(
+              icon: AurisIcon(AurisIcons.grid, color: Colors.white70, size: isCompactDesktop ? 13 : 14),
+              onPressed: () => context.push('/calendario'),
+            ),
+            const SizedBox(width: 8),
+          ],
+          IconButton(
+            icon: const Icon(Icons.person_outline_rounded, color: Colors.white70, size: 22),
+            onPressed: () => context.push('/biblioteca'),
+          ),
+        ],
       ),
     );
   }
